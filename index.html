@@ -2730,6 +2730,8 @@ const refVals = t => uniq(ref(t).map(r => r.대분류));
 const expCats = () => refVals('지출');
 const subsOf = (t, big) => ref(t).filter(r => r.대분류 === big).map(r => r.소분류).filter(Boolean);
 const setting = k => (D().설정.find(r => r.키 === k) || {}).값;
+// 기능 켜고 끄기 (설정 시트 '기능_청약' = N 이면 끔). 같은 화면 코드를 부모님 가계부에서도 쓰기 위함
+const feat = k => String(setting('기능_' + k) || 'Y').toUpperCase() !== 'N';
 const isPointPay = t => String(setting('포인트결제_지출제외') || 'Y') === 'Y' && t.결제수단 === '복지포인트';
 const txIn = (y, m) => D().거래내역.filter(t => t.날짜 && +t.날짜.slice(0, 4) === y && +t.날짜.slice(5, 7) === m);
 const txYear = y => D().거래내역.filter(t => t.날짜 && +t.날짜.slice(0, 4) === y);
@@ -3042,6 +3044,10 @@ function render() {
   $('#viewEyebrow').textContent = S.view === 'home' ? `${S.y}년 ${S.m}월` + (S.y === ty && S.m === tm ? ` · ${td}일 기준` : '') : '내 가계부';
   $('#ymLabel').textContent = YEAR_ONLY.includes(S.view) ? `${S.y}년` : `${S.y}년 ${S.m}월`;
   if (S.view === 'housing') $('#viewEyebrow').textContent = 'SH · LH · 청약홈';
+  // 청약 기능을 끈 가계부: 아래 메뉴의 청약 자리에 자산, 옆 메뉴의 청약 숨김
+  const hon = feat('청약'), tbH = $('#tabbar a[data-view="housing"], #tabbar a[data-view="asset"]');
+  if (tbH && tbH.dataset.view !== (hon ? 'housing' : 'asset')) { tbH.dataset.view = hon ? 'housing' : 'asset'; tbH.innerHTML = hon ? '<i>⌂</i>청약' : '<i>△</i>자산'; }
+  const nvH = $('#nav a[data-view="housing"]'); if (nvH) nvH.hidden = !hon;
   $('#assetPrivacyToggle').style.display = S.view === 'housing' ? 'none' : '';
   $('.ym').style.visibility = ['set', 'more', 'review', 'housing'].includes(S.view) ? 'hidden' : '';
   $$('#nav a, #tabbar a').forEach(a => a.classList.toggle('on', a.dataset.view === S.view ||
@@ -4271,7 +4277,7 @@ function applyTheme(v) {
 
 /* 모바일 더보기 */
 function vMore() {
-  return `<div class="card">${[['asset', '자산', '순자산·항목별 잔액·미국주식'], ['housing', '청약·주거', 'SH·LH·청약홈 공고와 마감 알림'], ['close', '월 마감 점검', '이번 달 마감 전에 확인할 것'], ['review', '분류 검토함', '미분류·자동 제안·중복 의심 정리'], ['fixed', '고정지출', '구독·월세·보험 관리'], ['goal', '예산·저축 목표', '이번 달 예산과 저축 계획'], ['year', '연간 결산', '1년 한눈에 보기'], ['set', '설정', '분류·목표·테마']].map(([v, t, s]) =>
+  return `<div class="card">${[...(feat('청약') ? [['asset', '자산', '순자산·항목별 잔액·미국주식'], ['housing', '청약·주거', 'SH·LH·청약홈 공고와 마감 알림']] : []), ['close', '월 마감 점검', '이번 달 마감 전에 확인할 것'], ['review', '분류 검토함', '미분류·자동 제안·중복 의심 정리'], ['fixed', '고정지출', '구독·월세·보험 관리'], ['goal', '예산·저축 목표', '이번 달 예산과 저축 계획'], ['year', '연간 결산', '1년 한눈에 보기'], ['set', '설정', '분류·목표·테마']].map(([v, t, s]) =>
     `<div class="li click" onclick="go('${v}')"><div class="main"><b>${t}</b><small>${s}</small></div><span class="muted">›</span></div>`).join('')}</div>`;
 }
 
