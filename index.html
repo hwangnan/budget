@@ -2818,6 +2818,32 @@ function fxCell(f, m) {
   return v === '' || v == null ? '<span class="muted">-</span>' : w(v);
 }
 
+/* 고정지출로 이미 세는 카드 결제 알림 빼기 (2026-12-28 사용자 요청)
+   설정 '고정카드연결' = {고정지출 항목명: 카드 알림 가맹점}. 그 달 고정지출 금액과 똑같은 카드 자동등록만, 항목마다 한 달에 한 건 뺌.
+   시트의 거래는 지우지 않고 화면·합계에서만 빼 둠(S.data.고정중복) → 연결을 지우거나 금액이 달라지면 다시 거래로 보임 */
+const normMerchant = s => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+function fixedCardLinks() { const v = jsonSetting('고정카드연결', {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
+function splitFixedDup(txs, fixed, links) {
+  const used = new Set(), keep = [], dup = [];
+  [...txs].sort((a, b) => String(a.날짜).localeCompare(String(b.날짜))).forEach(t => {
+    const auto = /^hana_/.test(t.ID) && t.구분 === '지출' && t.날짜 && !t.할부ID, y = auto && +t.날짜.slice(0, 4), m = auto && +t.날짜.slice(5, 7);
+    const f = auto && fixed.find(x => +x.연도 === y && links[x.항목] && normMerchant(links[x.항목]) === normMerchant(t.내용) &&
+      num(t.금액) > 0 && fxAmt(x, m) === num(t.금액) && !used.has(x.ID + '|' + m));
+    if (f) { used.add(f.ID + '|' + m); dup.push(Object.assign(t, { 고정ID: f.ID })); }
+  });
+  const out = new Set(dup);
+  txs.forEach(t => { if (!out.has(t)) keep.push(t); });
+  return { keep, dup };
+}
+function applyFixedDup() {
+  const d = S.data, links = fixedCardLinks();
+  if (!Object.keys(links).length && !(d.고정중복 || []).length) return;
+  const r = splitFixedDup(d.거래내역.concat(d.고정중복 || []), d.고정지출, links);
+  d.거래내역 = r.keep; d.고정중복 = r.dup;
+}
+/** 이 달에 카드 알림으로 결제가 확인된 고정지출이면 그 거래 */
+const fixedCardHit = (f, y, m) => (D().고정중복 || []).find(t => t.고정ID === f.ID && +t.날짜.slice(0, 4) === y && +t.날짜.slice(5, 7) === m);
+
 /** 이 달 금액을 다음 달로 복사할 계획: 다음 달이 빈 항목만 채우고, 이미 적힌 금액은 건드리지 않음.
     12월 → 다음 해 1월: 같은 항목이 있으면 그 줄의 1월에, 없으면 1월만 채운 새 줄로.
     added = 다음 해 목록에 아예 없는 항목. 이미 시작한 해라면 사용자가 지운 것일 수 있어 '비어 있음' 안내에서는 뺌 */
@@ -3139,6 +3165,7 @@ const YEAR_ONLY = ['year'];
 
 function render() {
   if (!S.data) return;
+  applyFixedDup();
   pendingCharts = [];
   S.charts.forEach(c => c.destroy()); S.charts = []; S.memo = {};
   const [ty, tm, td] = todayYM();
@@ -3918,7 +3945,7 @@ function vFixed() {
         return `<div class="day-h" style="position:static"><span><i class="dot" style="background:${pal(gi)};margin-right:6px"></i>${esc(g)}</span><span class="grow"></span><span class="tnum">${w(sum(arr, f => fxAmt(f, m)))}</span></div>` +
           arr.map(f => `<div class="li click ${isActive(f) ? '' : 'dim'}" style="${isActive(f) ? '' : 'opacity:.5'}" onclick="openFixedForm('${f.ID}')">
             <div class="main"><b>${esc(f.항목)} ${isActive(f) ? '' : `<span class="tag">${esc(f.상태)}</span>`}${f.지출평가 === '절약 가능' ? ' <span class="tag">절약가능</span>' : ''}</b>
-              <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}</small></div>
+              <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}${(h => h ? ` · 카드 결제 확인 ${+h.날짜.slice(5, 7)}/${+h.날짜.slice(8, 10)}` : '')(fixedCardHit(f, y, S.m))}</small></div>
             ${spark(f)}<span class="amt" style="min-width:76px;text-align:right">${fxCell(f, m)}</span>
             <button type="button" class="row-del" title="이 항목 삭제" aria-label="${esc(f.항목)} 삭제" onclick="event.stopPropagation();deleteFixedItem('${f.ID}')">✕</button></div>`).join('');
       }).join('') || '<div class="empty">고정지출이 없어요</div>'}
@@ -3986,7 +4013,7 @@ function openFixedForm(id) {
   const f = id ? Object.assign({}, D().고정지출.find(x => x.ID === id)) :
     { ID: '', 연도: y, 대분류: refVals('고정대분류')[0] || '', 항목: '', 결제수단: refVals('결제수단')[0] || '', 결제일: '', 지출평가: '필수', 상태: '사용중', 비고: '' };
   // 금액은 보고 있는 달만 고침. 다른 달은 그 달 화면에서 (2026-12-28 단순화)
-  const mk = S.m + '월', v0 = f[mk] == null ? '' : f[mk];
+  const mk = S.m + '월', v0 = f[mk] == null ? '' : f[mk], name0 = f.항목, link0 = fixedCardLinks()[name0] || '';
   openModal(id ? '고정지출 수정' : '고정지출 추가', `
     <div class="g" style="gap:10px">
       <div class="field c6 keep"><label>항목명</label><input class="inp" id="xName" value="${esc(f.항목)}" placeholder="예) 넷플릭스"></div>
@@ -3998,16 +4025,29 @@ function openFixedForm(id) {
     </div>
     <div class="field keep"><label>${y}년 ${S.m}월 금액</label><input class="inp money" id="xCur" value="${v0}" placeholder="${id && fxProjected(f, S.m) ? '예상 ' + w(fxAmt(f, S.m)) : '예) 17,000'}">
       <div class="xs muted" style="margin-top:5px">${S.m}월만 바뀌고 다른 달은 그대로예요 · 안 낸 달은 0</div></div>
+    <div class="field" id="xCardBox"><label>카드 알림에 찍히는 이름</label><input class="inp" id="xCard" list="xCardNames" value="${esc(link0)}" placeholder="예) 쿠팡(와우멤버십)" autocomplete="off">
+      <datalist id="xCardNames">${uniq(D().거래내역.concat(D().고정중복 || []).filter(t => /^hana_/.test(t.ID)).map(t => t.내용)).filter(Boolean).map(v => `<option value="${esc(v)}">`).join('')}</datalist>
+      <div class="xs muted" style="margin-top:5px">적어 두면 이름과 금액이 똑같은 하나카드 알림은 거래내역에 따로 넣지 않아요</div></div>
     <div class="field"><label>메모</label><input class="inp" id="xNote" value="${esc(f.비고)}"></div>
     <div class="form-foot">${id ? '<button class="btn danger" id="xDel" style="margin-right:auto">삭제</button>' : ''}<button class="btn ghost" data-close>취소</button><button class="btn" id="xSave">저장</button></div>`, true);
   const segPick = sel => $$(sel + ' button').forEach(b => (b.onclick = () => $$(sel + ' button').forEach(x => x.classList.toggle('on', x === b))));
   segPick('#xEval'); segPick('#xState');
+  const showCard = () => { $('#xCardBox').hidden = !/하나/.test($('#xPay').value) && !$('#xCard').value; };
+  $('#xPay').onchange = showCard; showCard();
   $('#xSave').onclick = async () => {
     Object.assign(f, { 대분류: $('#xBig').value, 항목: $('#xName').value.trim(), 결제수단: $('#xPay').value, 결제일: $('#xDay').value,
       지출평가: ($('#xEval .on') || {}).dataset ? $('#xEval .on').dataset.v : f.지출평가, 상태: $('#xState .on') ? $('#xState .on').dataset.v : f.상태, 비고: $('#xNote').value });
     if (!f.항목) return toast('항목명을 입력하세요');
     f[mk] = $('#xCur').value === '' ? '' : num($('#xCur').value);
+    const card = $('#xCard').value.trim();
     const saved = await call('saveFixed', f);
+    if (card !== link0 || (link0 && f.항목 !== name0)) {
+      const next = fixedCardLinks();
+      if (f.항목 !== name0 && !D().고정지출.some(x => x.항목 === name0 && x.ID !== f.ID)) delete next[name0];
+      if (card) next[f.항목] = card; else delete next[f.항목];
+      const map = await call('saveSettings', { 고정카드연결: JSON.stringify(next) });
+      D().설정 = Object.keys(map).map(k => ({ 키: k, 값: map[k] }));
+    }
     const k = D().고정지출.findIndex(x => x.ID === saved.ID);
     if (k >= 0) D().고정지출[k] = saved; else D().고정지출.push(saved);
     closeModal(); toast('저장했어요'); render();
