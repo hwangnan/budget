@@ -343,6 +343,9 @@ td.heat { position: relative; }
 .spark i.cur { background: var(--ink); }
 
 /* modal & toast */
+/* 팝업·확인창이 떠 있는 동안 뒤 화면은 스크롤되지 않게 (스크롤바 자리는 남겨 화면이 밀리지 않음) */
+html:has(.modal:not([hidden])), html:has(.ws-dlg) { overflow: hidden; scrollbar-gutter: stable; }
+.modal, .ws-dlg, .sheet-body { overscroll-behavior: contain; }
 .modal { position: fixed; inset: 0; background: rgba(11,11,11,.4); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
 .modal[hidden] { display: none; }
 .sheet { background: var(--surface); border-radius: 20px; width: 100%; max-width: 520px; max-height: 92vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
@@ -2816,9 +2819,10 @@ function fxCell(f, m) {
 }
 
 /** 이 달 금액을 다음 달로 복사할 계획: 다음 달이 빈 항목만 채우고, 이미 적힌 금액은 건드리지 않음.
-    12월 → 다음 해 1월: 같은 항목이 있으면 그 줄의 1월에, 없으면 1월만 채운 새 줄로 */
+    12월 → 다음 해 1월: 같은 항목이 있으면 그 줄의 1월에, 없으면 1월만 채운 새 줄로.
+    added = 다음 해 목록에 아예 없는 항목. 이미 시작한 해라면 사용자가 지운 것일 수 있어 '비어 있음' 안내에서는 뺌 */
 function fxCopyPlan(y, m) {
-  const [ny, nm] = nextYM(y, m), nk = nm + '월', used = new Set(), todo = [];
+  const [ny, nm] = nextYM(y, m), nk = nm + '월', used = new Set(), todo = [], added = [], started = ny === y || fixedOf(ny).length > 0;
   let kept = 0, noAmt = 0;
   fixedOf(y).filter(isActive).forEach(f => {
     const v = f[m + '월'];
@@ -2828,12 +2832,12 @@ function fxCopyPlan(y, m) {
       const same = fixedOf(ny).filter(x => x.항목 === f.항목 && !used.has(x.ID));
       t = same.find(x => x.대분류 === f.대분류) || same[0];
       if (t) used.add(t.ID);
-      else { t = Object.assign({}, f, { ID: '', 연도: ny }); MONTHS.forEach((_, i) => (t[i + 1 + '월'] = '')); }
+      else { t = Object.assign({}, f, { ID: '', 연도: ny }); MONTHS.forEach((_, i) => (t[i + 1 + '월'] = '')); added.push(f.항목); }
     }
     if (!isActive(t) || (t[nk] !== '' && t[nk] != null)) { kept++; return; }
     todo.push(Object.assign({}, t, { [nk]: fxAmt(f, m) }));
   });
-  return { ny, nm, todo, kept, noAmt };
+  return { ny, nm, todo, kept, noAmt, added, blank: started ? todo.filter(o => o.ID) : todo };
 }
 
 function elapsed(y, m) {
@@ -3901,7 +3905,7 @@ function vFixed() {
         <button class="btn ghost sm" id="fxCopy" title="${m}월 금액을 다음 달로 복사해요. 다음 달에 이미 적은 금액은 그대로 둬요">${nextYM(y, m)[1]}월로 복사</button>
         <button class="btn sm" onclick="openFixedForm()">＋ 항목 추가</button>
       </div>
-      ${pull.todo.length ? `<div class="fx-pull"><span>${m}월 금액이 비어 있는 항목이 <b>${pull.todo.length}개</b> 있어요</span><button type="button" class="btn sm" id="fxPull">${pm}월 금액 복사해 오기</button></div>` : ''}
+      ${pull.blank.length ? `<div class="fx-pull"><span>${m}월 금액이 비어 있는 항목이 <b>${pull.blank.length}개</b> 있어요</span><button type="button" class="btn sm" id="fxPull">${pm}월 금액 복사해 오기</button></div>` : ''}
       ${groups.map((g, gi) => {
         const arr = items.filter(f => f.대분류 === g); if (!arr.length) return '';
         return `<div class="day-h" style="position:static"><span><i class="dot" style="background:${pal(gi)};margin-right:6px"></i>${esc(g)}</span><span class="grow"></span><span class="tnum">${w(sum(arr, f => fxAmt(f, m)))}</span></div>` +
@@ -3957,10 +3961,10 @@ vFixed.after = () => {
   mkChart('cFix', { type: 'bar', data: { labels: MONTHS.map(x => x.replace('월', '')), datasets: groups.map((g, i) => stackDs(g, MONTHS.map((_, k) => sum(all.filter(f => f.대분류 === g), f => fxAmt(f, k + 1))), pal(i), i === groups.length - 1)) },
     options: { interaction: { mode: 'index', intersect: false }, scales: { x: xCat({ stacked: true }), y: yMoney({ stacked: true }) } } });
   $$('#fxAll button').forEach(b => (b.onclick = () => { S.fixAll = b.dataset.v === '1'; render(); }));
-  const copyFrom = async (y, m) => {
-    const { ny, nm, todo, kept, noAmt } = fxCopyPlan(y, m), to = (ny !== y ? ny + '년 ' : '') + nm + '월';
+  const copyFrom = async (y, m, blankOnly) => {
+    const P = fxCopyPlan(y, m), { ny, nm, kept, noAmt } = P, todo = blankOnly ? P.blank : P.todo, isNew = todo.filter(o => !o.ID && kept).map(o => o.항목), names = todo.map(o => o.항목), to = (ny !== y ? ny + '년 ' : '') + nm + '월';
     if (!todo.length) return toast(kept ? `${to}은 이미 다 채워져 있어요` : `${m}월에 복사할 금액이 없어요`);
-    if (!(await ask(`${m}월 금액 ${todo.length}개를 ${to}로 복사할까요?\n${to}에만 들어가고, 복사한 뒤 달라진 것만 고치면 돼요.${kept ? `\n이미 적어 둔 ${kept}개는 그대로 둬요.` : ''}${noAmt ? `\n${m}월 금액이 없는 ${noAmt}개는 빼고 복사해요.` : ''}`, '복사'))) return;
+    if (!(await ask(`${m}월 금액 ${todo.length}개를 ${to}로 복사할까요?\n(${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${names.length - 5}개` : ''})${isNew.length ? `\n⚠ ${isNew.join(', ')}은(는) 지금 ${ny}년 목록에 없어요. 일부러 지운 항목이면 취소하세요.` : ''}\n${to}에만 들어가고, 복사한 뒤 달라진 것만 고치면 돼요.${kept ? `\n이미 적어 둔 ${kept}개는 그대로 둬요.` : ''}${noAmt ? `\n${m}월 금액이 없는 ${noAmt}개는 빼고 복사해요.` : ''}`, '복사'))) return;
     for (const o of todo) {
       const saved = await call('saveFixed', o), k = D().고정지출.findIndex(x => x.ID === saved.ID);
       if (k >= 0) D().고정지출[k] = saved; else D().고정지출.push(saved);
@@ -3968,7 +3972,7 @@ vFixed.after = () => {
     toast(`${to}로 ${todo.length}개 복사했어요 · 달라진 것만 눌러서 고치세요`); S.y = ny; S.m = nm; render();
   };
   $('#fxCopy').onclick = () => copyFrom(y, S.m);
-  if ($('#fxPull')) $('#fxPull').onclick = () => copyFrom(...prevYM(y, S.m));
+  if ($('#fxPull')) $('#fxPull').onclick = () => copyFrom(...prevYM(y, S.m), true);
 };
 function openFixedForm(id) {
   const y = S.y;
