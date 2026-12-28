@@ -582,6 +582,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 
 /* 고정지출 입력: 기본 금액·기간 → 예외 달 */
 .fx-plan { background: var(--surface-2); border-radius: 12px; padding: 12px 14px; margin: 6px 0 12px; }
+.fx-pull { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--accent-soft); border-radius: 12px; padding: 11px 14px; margin: 4px 0 10px; font-size: 13px; }
 .fx-plan .field { margin-bottom: 8px; }
 .fx-plan .row select { flex: 1; }
 #xSummary { margin-top: 2px; }
@@ -2787,13 +2788,14 @@ const fixedOf = y => D().고정지출.filter(f => +f.연도 === y);
 const savingsOf = (y, m) => D().저축.filter(r => +r.연도 === y && +r.월 === m);
 const todayYM = () => [+S.today.slice(0, 4), +S.today.slice(5, 7), +S.today.slice(8, 10)];
 const isActive = f => !['해지', '종료', '미사용'].includes(f.상태);
-/* 고정지출 금액 — 아직 입력 안 한 이번 달·이후 달은 사용중 항목에 한해 직전 달 금액을 '예상'으로 이어 씀 (시트에는 저장 안 함) */
+/* 고정지출 금액 — 아직 입력 안 한 '이번 달'만 사용중 항목에 한해 직전 달 금액을 '예상'으로 씀 (시트에는 저장 안 함).
+   다음 달부터는 복사하거나 적기 전까지 비워 둠 (2026-12-28 사용자 요청) */
 function fxPrev(f, m) { for (let k = m - 1; k >= 1; k--) { const p = f[k + '월']; if (p !== '' && p != null) return num(p); } return null; }
 function fxProjected(f, m) {
   const v = f[m + '월'];
   if ((v !== '' && v != null) || !isActive(f)) return false;
   const [ty, tm] = todayYM();
-  return +f.연도 * 12 + m >= ty * 12 + tm && fxPrev(f, m) != null;
+  return +f.연도 === ty && m === tm && fxPrev(f, m) != null;
 }
 function fxAmt(f, m) {
   const v = f[m + '월'];
@@ -3846,6 +3848,7 @@ function buildTxForm(host, { tx, preset, inline }) {
 function vFixed() {
   const { y, m } = S, [ty, tm, td] = todayYM(), isCur = y === ty && m === tm;
   const all = fixedOf(y), items = S.fixAll ? all : all.filter(isActive);
+  const [py, pm] = prevYM(y, m), pull = fxCopyPlan(py, pm);
   const monthly = sum(all, f => fxAmt(f, m));
   const subs = all.filter(f => isActive(f) && f.대분류 === '기타' && fxAmt(f, m));
   const savable = all.filter(f => isActive(f) && f.지출평가 === '절약 가능' && fxAmt(f, m));
@@ -3872,16 +3875,17 @@ function vFixed() {
     <div class="card c8">
       <div class="toolbar">
         <div class="seg" id="fxAll"><button data-v="0" class="${S.fixAll ? '' : 'on'}">사용중</button><button data-v="1" class="${S.fixAll ? 'on' : ''}">해지 포함</button></div>
-        <span class="grow xs muted">* 아직 입력 전인 달 — 직전 달 금액으로 예상</span>
+        <span class="grow xs muted">${all.some(f => fxProjected(f, m)) ? '* 아직 입력 전 · 직전 달 금액으로 예상' : ''}</span>
         <button class="btn ghost sm" id="fxCopy" title="${m}월 금액을 다음 달로 복사해요. 다음 달에 이미 적은 금액은 그대로 둬요">${nextYM(y, m)[1]}월로 복사</button>
         <button class="btn sm" onclick="openFixedForm()">＋ 항목 추가</button>
       </div>
+      ${pull.todo.length ? `<div class="fx-pull"><span>${m}월 금액이 비어 있는 항목이 <b>${pull.todo.length}개</b> 있어요</span><button type="button" class="btn sm" id="fxPull">${pm}월 금액 복사해 오기</button></div>` : ''}
       ${groups.map((g, gi) => {
         const arr = items.filter(f => f.대분류 === g); if (!arr.length) return '';
         return `<div class="day-h" style="position:static"><span><i class="dot" style="background:${pal(gi)};margin-right:6px"></i>${esc(g)}</span><span class="grow"></span><span class="tnum">${w(sum(arr, f => fxAmt(f, m)))}</span></div>` +
           arr.map(f => `<div class="li click ${isActive(f) ? '' : 'dim'}" style="${isActive(f) ? '' : 'opacity:.5'}" onclick="openFixedForm('${f.ID}')">
             <div class="main"><b>${esc(f.항목)} ${isActive(f) ? '' : `<span class="tag">${esc(f.상태)}</span>`}${f.지출평가 === '절약 가능' ? ' <span class="tag">절약가능</span>' : ''}</b>
-              <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · 연 ${man(yearTotal(f))}</small></div>
+              <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}</small></div>
             ${spark(f)}<span class="amt" style="min-width:76px;text-align:right">${fxCell(f, m)}</span>
             <button type="button" class="row-del" title="이 항목 삭제" aria-label="${esc(f.항목)} 삭제" onclick="event.stopPropagation();deleteFixedItem('${f.ID}')">✕</button></div>`).join('');
       }).join('') || '<div class="empty">고정지출이 없어요</div>'}
@@ -3931,16 +3935,18 @@ vFixed.after = () => {
   mkChart('cFix', { type: 'bar', data: { labels: MONTHS.map(x => x.replace('월', '')), datasets: groups.map((g, i) => stackDs(g, MONTHS.map((_, k) => sum(all.filter(f => f.대분류 === g), f => fxAmt(f, k + 1))), pal(i), i === groups.length - 1)) },
     options: { interaction: { mode: 'index', intersect: false }, scales: { x: xCat({ stacked: true }), y: yMoney({ stacked: true }) } } });
   $$('#fxAll button').forEach(b => (b.onclick = () => { S.fixAll = b.dataset.v === '1'; render(); }));
-  $('#fxCopy').onclick = async () => {
-    const { ny, nm, todo, kept, noAmt } = fxCopyPlan(y, S.m), to = (ny !== y ? ny + '년 ' : '') + nm + '월';
-    if (!todo.length) return toast(kept ? `${to}은 이미 다 채워져 있어요` : `${S.m}월에 복사할 금액이 없어요`);
-    if (!(await ask(`${S.m}월 금액 ${todo.length}개를 ${to}로 복사할까요?\n${to}에만 들어가고, 복사한 뒤 달라진 것만 고치면 돼요.${kept ? `\n이미 적어 둔 ${kept}개는 그대로 둬요.` : ''}${noAmt ? `\n${S.m}월 금액이 없는 ${noAmt}개는 빼고 복사해요.` : ''}`, '복사'))) return;
+  const copyFrom = async (y, m) => {
+    const { ny, nm, todo, kept, noAmt } = fxCopyPlan(y, m), to = (ny !== y ? ny + '년 ' : '') + nm + '월';
+    if (!todo.length) return toast(kept ? `${to}은 이미 다 채워져 있어요` : `${m}월에 복사할 금액이 없어요`);
+    if (!(await ask(`${m}월 금액 ${todo.length}개를 ${to}로 복사할까요?\n${to}에만 들어가고, 복사한 뒤 달라진 것만 고치면 돼요.${kept ? `\n이미 적어 둔 ${kept}개는 그대로 둬요.` : ''}${noAmt ? `\n${m}월 금액이 없는 ${noAmt}개는 빼고 복사해요.` : ''}`, '복사'))) return;
     for (const o of todo) {
       const saved = await call('saveFixed', o), k = D().고정지출.findIndex(x => x.ID === saved.ID);
       if (k >= 0) D().고정지출[k] = saved; else D().고정지출.push(saved);
     }
     toast(`${to}로 ${todo.length}개 복사했어요 · 달라진 것만 눌러서 고치세요`); S.y = ny; S.m = nm; render();
   };
+  $('#fxCopy').onclick = () => copyFrom(y, S.m);
+  if ($('#fxPull')) $('#fxPull').onclick = () => copyFrom(...prevYM(y, S.m));
 };
 function openFixedForm(id) {
   const y = S.y;
