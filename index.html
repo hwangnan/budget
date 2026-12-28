@@ -1451,7 +1451,7 @@ function savingEstimate(assetKey, savingName, y, m, today) {
   if(!recs.length||!savingName)return null;
   const last=recs.reduce((a,b)=>at(b)>=at(a)?b:a);
   const later=D().저축.filter(r=>r.항목===savingName&&at(r)>at(last)&&at(r)<=cut&&num(r.금액));
-  const add=sum(later,r=>r.금액), months=uniq(later.map(r=>+r.월)).sort((a,b)=>a-b);
+  const add=sum(later,r=>r.금액), months=uniq(later.map(at)).sort((a,b)=>a-b).map(t=>t%13);   // 해를 넘겨도 11~1월 순서
   return {base:num(last.금액), baseY:+last.연도, baseM:+last.월, add, months, est:num(last.금액)+add};
 }
 function estimateLine(r) {
@@ -1546,7 +1546,7 @@ function assetHistoryHtml() {
     <tr class="total"><td>기록 기준 순자산</td>${months.map(m=>`<td class="n">${assetBalanceRows(y,m).length?w(assetTotals(assetBalanceRows(y,m)).net):'—'}</td>`).join('')}</tr></tbody></table></div></details>`;
 }
 function initAssetHistory() {
-  const months=assetMonths(S.y);
+  const months=assetChartMonths(S.y);
   mkChart('cAsset',{type:'line',data:{labels:months.map(m=>m?m+'월':'기초'),datasets:[{label:'기록 기준 순자산',data:months.map(m=>assetTotals(assetBalanceRows(S.y,m)).net),borderColor:css('--c-save'),backgroundColor:css('--c-save')+'22',fill:'origin',pointRadius:3}]},options:{scales:{x:xCat(),y:yMoney()}}});
   $('#assetHistory').ontoggle=()=>{if($('#assetHistory').open){S.charts.forEach(c=>{if(c.canvas.id==='cAsset')c.resize();});initTables($('#assetHistory'));}};
 }
@@ -2899,7 +2899,7 @@ function payDay(s, y, m) {
   const mt = s.match(/(\d+)\s*일/);
   if (mt) return Math.min(+mt[1], daysIn(y, m));
   if (/월초/.test(s)) return 1;
-  if (/월말/.test(s)) return daysIn(y, m);
+  if (/월말|말일/.test(s)) return daysIn(y, m);   // '월말', '매월 말일', '말일'
   return null;
 }
 
@@ -2937,6 +2937,13 @@ function assetItems(y) {
   return [...seen.values()].sort((a, b) => ASSET_GROUPS.indexOf(a.대분류) - ASSET_GROUPS.indexOf(b.대분류));
 }
 const assetMonths = y => [...Array(13)].map((_, i) => i).filter(i => assetRows(y, i).length);
+/** 추이 그래프에 찍을 달: 기록한 달 + 작년에서 이어온 잔액(기초) + 올해면 이번 달 → 새해에 아직 입력 전이어도 비지 않음 */
+function assetChartMonths(y) {
+  const [ty, tm] = todayYM(), ms = assetMonths(y);
+  if (y <= ty && assetBalanceRows(y, 0).length) ms.push(0);
+  if (y === ty && assetBalanceRows(y, tm).length) ms.push(tm);
+  return uniq(ms).sort((a, b) => a - b);
+}
 
 /* 복지포인트 */
 function points(y, m) {
