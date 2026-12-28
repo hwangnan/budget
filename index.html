@@ -1099,7 +1099,7 @@ async function guardLeave() {
   for (let i = 0; i < 150 && S.dirty; i++) await new Promise(r => setTimeout(r, 100));
   return !S.dirty;
 }
-window.addEventListener('beforeunload', e => { if (BUSY || S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (BUSY || S.dirty || modalDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ── 뒤로가기: 화면 이동을 브라우저 기록에 남겨서 휴대폰·브라우저 뒤로가기로 이전 화면 ── */
 const navH = () => window.google && google.script && google.script.history;
@@ -1134,8 +1134,8 @@ function initHistory() {
     if (S.skipPop) { S.skipPop = false; return; }   // 창을 버튼으로 닫으며 남긴 기록을 되돌린 것
     const st = e && e.state;
     if (!$('#modal').hidden) {   // 팝업이 열려 있으면 팝업만 닫음
-      if (S.modalHist) { closeModal(true); return; }   // 앱: 창 열 때 남긴 기록이 빠진 것
-      closeModal(); navPush(); return;
+      if (S.modalHist) { tryCloseModal(true); return; }   // 앱: 창 열 때 남긴 기록이 빠진 것
+      tryCloseModal(); navPush(); return;
     }
     if (isApp && !useCW && st && st.root) {
       // 다른 화면이면 먼저 홈으로, 홈이면 '한 번 더 누르면 종료' (2초 안에 또 누르면 바닥 아래로 나가며 앱 종료)
@@ -1348,7 +1348,8 @@ function initGestures() {
     if (!drag) return; drag = false;
     const fast = dy > 40 && dy / Math.max(1, Date.now() - tStart) > .6;
     sheet.style.transition = 'transform .28s cubic-bezier(.2,.8,.2,1)'; md.style.background = '';
-    if (dy > 120 || fast) {
+    if ((dy > 120 || fast) && modalDirty()) { sheet.style.transform = ''; tryCloseModal(); }
+    else if (dy > 120 || fast) {
       md.classList.add('dragged'); sheet.style.transform = 'translateY(105%)'; haptic(6);
       setTimeout(closeModal, 200);
     } else sheet.style.transform = '';
@@ -2597,6 +2598,19 @@ async function hsSetStatus(id, status, memo) {
   } catch (e) { Object.assign(r, old); toast('⚠ ' + (e && e.message || e)); }
 }
 
+/** 닫기 전 '저장': 바뀐 마감일과 메모를 함께 저장 */
+async function hsSaveDetail() {
+  const id = ($('[data-hs-dt]') || {}).dataset.hsDt, r = S.housing.items.find(x => x.ID === id), g = hsFind(id); if (!r || !g) return;
+  const memo = $('#hsMemo').value, dl = $('#hsDl');
+  if (dl && dl.value !== (g.접수마감 || '')) {
+    const R = await hsDo('setHousingDeadline', [id, dl.value]);
+    S.housing.items.forEach(x => { if (R.ids.includes(x.ID)) x.접수마감 = R.접수마감; });
+    toast('마감일을 저장했어요');
+  }
+  if (memo !== (r.메모 || '')) await hsSetStatus(id, r.진행, memo);
+  closeModal(); if (S.view === 'housing') hsRefresh();
+}
+
 vHousing.after = () => {
   if (!S.housing) { hsLoad(); return; }
   const u = hsUi(), H = S.housing, view = $('#view');
@@ -2668,7 +2682,8 @@ vHousing.after = () => {
     if (e.target.closest('#hsDlSave')) {
       const v = $('#hsDl').value, R = await hsDo('setHousingDeadline', [id, v]);
       S.housing.items.forEach(x => { if (R.ids.includes(x.ID)) x.접수마감 = R.접수마감; });
-      toast(v ? '마감일을 저장했어요' : '마감일을 지웠어요'); hsRefresh(); hsDetail(id); return;
+      toast(v ? '마감일을 저장했어요' : '마감일을 지웠어요'); hsRefresh();
+      const memo = $('#hsMemo').value; hsDetail(id); await 0; $('#hsMemo').value = memo; return;   // 쓰던 메모는 그대로
     }
     if (e.target.closest('#hsMemoSave')) { const r = S.housing.items.find(x => x.ID === id); await hsSetStatus(id, r ? r.진행 : '', $('#hsMemo').value); closeModal(); hsRefresh(); }
   };
@@ -2959,8 +2974,36 @@ function openModal(title, html, wide) {
   $('#modalTitle').textContent = title; $('#modalBody').innerHTML = html;
   $('.sheet').classList.toggle('wide', !!wide); md.hidden = false;
   initMoneyIn($('#modalBody'));
+  S.modalBase = null; Promise.resolve().then(modalBaseline);   // 안쪽 폼까지 다 그려진 뒤의 상태를 기준으로
   // 휴대폰 앱: 창을 열 때 기록을 하나 남겨, 뒤로가기가 앱 종료 대신 창 닫기가 되게
   if (window.__appApi && !S.modalHist) { try { history.pushState({ modal: 1 }, ''); S.modalHist = true; } catch (e) {} }
+}
+/* ── 입력하던 팝업: 처음 상태와 달라졌으면 닫기 전에 저장할지 물어봄 (바깥 누름·✕·Esc·뒤로가기·끌어내리기) ── */
+const MODAL_SAVE = '#xSave, #ptSave, #slSave, #rvRuleSave, #managedSave, [data-i="save"]';
+function modalSig() {
+  return $$('#modalBody input, #modalBody select, #modalBody textarea').map(i => i.type === 'checkbox' || i.type === 'radio' ? i.checked : i.matches('.money, .amt') ? i.value.replace(/,/g, '') : i.value)
+    .concat($$('#modalBody [data-v].on').map(b => b.dataset.v)).join('\u0001');
+}
+function modalBaseline() { S.modalBase = modalSig(); }
+function modalDirty() {
+  const md = $('#modal');
+  return !!md && !md.hidden && !md.classList.contains('out') && S.modalBase != null && modalSig() !== S.modalBase;
+}
+async function tryCloseModal(fromBack) {
+  if (S.modalAsk) {   // 묻는 중에 또 닫으려 하면 묻는 창만 닫고 계속 입력
+    if (fromBack === true) try { history.pushState({ modal: 1 }, ''); } catch (e) {}
+    const d = $('.ws-dlg'); if (d) d.click(); return;
+  }
+  if (!modalDirty()) return closeModal(fromBack);
+  if (fromBack === true) try { history.pushState({ modal: 1 }, ''); } catch (e) {}   // 팝업은 남으므로 뒤로가기 기록도 다시 채움
+  S.modalAsk = true;
+  let v; try { v = await dialog({ title: '입력하던 내용이 있어요', msg: '저장하고 닫을까요?',
+    buttons: [{ t: '계속 입력', v: 'cancel' }, { t: '저장 안 함', v: 'discard', warn: true }, { t: '저장', v: 'save', main: true }] }); } finally { S.modalAsk = false; }
+  if (v === 'discard') return closeModal();
+  if (v !== 'save') return;
+  // 저장 단추를 대신 누름: 성공하면 스스로 닫히고, 빠진 칸이 있으면 안내와 함께 팝업이 그대로 남음
+  if ($('#hsMemoSave')) return hsSaveDetail();
+  const b = $$('#modalBody ' + MODAL_SAVE.split(', ').join(', #modalBody '))[0]; if (b) b.click();
 }
 // 닫힘 효과(0.14초) 뒤 숨김. 그 사이 다시 열리면 openModal 이 취소함
 // fromBack = 뒤로가기로 닫는 중 (기록은 이미 한 칸 돌아갔음)
@@ -3814,7 +3857,7 @@ function buildTxForm(host, { tx, preset, inline }) {
         toast(`${f.구분} ${won(saved.금액)} 저장했어요`);
       }
       if (!tx) S.last = { 날짜: f.날짜, 결제수단: inc ? S.last.결제수단 : f.결제수단 };
-      if (more) { render(); Object.assign(f, { ID: '', 금액: '', 내용: '', 할부: 1 }); draw(); }
+      if (more) { render(); Object.assign(f, { ID: '', 금액: '', 내용: '', 할부: 1 }); draw(); if (!inline) modalBaseline(); }
       else { if (!inline) closeModal(); render(); }
     } finally { if (btn.isConnected) btn.disabled = false; }
   };
@@ -4390,9 +4433,16 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#thisM').onclick = async () => { if (!(await guardLeave())) return; S.dirty = null; S.y = +S.today.slice(0, 4); S.m = +S.today.slice(5, 7); S.selDay = null; render(); };
   $('#sideAdd').onclick = () => { if (S.data) openTxForm(); };
   $('#mAdd').onclick = () => { if (S.data) openTxForm(); };
-  $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
+  // 글자를 끌어 고르다 팝업 밖에서 손을 떼도 닫히지 않게, 누른 곳과 뗀 곳이 모두 바깥일 때만
+  let downOut = false;
+  $('#modal').addEventListener('pointerdown', e => { downOut = e.target.id === 'modal'; });
+  $('#modal').addEventListener('click', e => {
+    if (e.target.id === 'modal') { if (downOut) tryCloseModal(); return; }
+    const c = e.target.closest('[data-close]'); if (!c) return;
+    if (c.closest('.sheet-head')) tryCloseModal(); else closeModal();   // '취소' 단추는 그만두겠다는 뜻이라 바로 닫음
+  });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closeModal();
+    if (e.key === 'Escape') tryCloseModal();
     if ((e.key === 'n' || e.key === 'N') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && $('#modal').hidden && S.data && !S.snapshotOnly) { e.preventDefault(); openTxForm(); }
   });
   showSnapshot();
