@@ -841,6 +841,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
         <a data-view="fixed">고정지출</a>
         <a data-view="goal">예산·저축 목표</a>
         <a data-view="asset">자산</a>
+        <a data-view="point">복지포인트</a>
         <a data-view="housing">청약·주거 <span class="nav-badge" id="navHousingN"></span></a>
         <a data-view="year">연간 결산</a>
         <a data-view="set">설정</a>
@@ -3159,8 +3160,8 @@ function toggleAssetPrivacy() {
 }
 
 /* ═════════════ 라우팅 ═════════════ */
-const TITLES = { home: '홈', tx: '거래내역', review: '분류 검토함', close: '월 마감 점검', fixed: '고정지출', goal: '예산·저축 목표', asset: '자산', year: '연간 결산', set: '설정', more: '더보기', housing: '청약·주거' };
-const VIEWS = { home: vHome, tx: vTx, review: vReview, close: vClose, fixed: vFixed, goal: vGoal, asset: vAsset, year: vYear, set: vSet, more: vMore, ...(typeof vHousing === 'function' ? { housing: vHousing } : {}) };   // HousingUi.html (검사 스크립트는 따로 안 불러올 수 있음)
+const TITLES = { home: '홈', tx: '거래내역', review: '분류 검토함', close: '월 마감 점검', fixed: '고정지출', goal: '예산·저축 목표', asset: '자산', year: '연간 결산', set: '설정', more: '더보기', housing: '청약·주거', point: '복지포인트' };
+const VIEWS = { home: vHome, tx: vTx, review: vReview, close: vClose, fixed: vFixed, goal: vGoal, asset: vAsset, year: vYear, set: vSet, more: vMore, point: vPoint, ...(typeof vHousing === 'function' ? { housing: vHousing } : {}) };   // HousingUi.html (검사 스크립트는 따로 안 불러올 수 있음)
 const YEAR_ONLY = ['year'];
 
 function render() {
@@ -3177,10 +3178,11 @@ function render() {
   const hon = feat('청약'), tbH = $('#tabbar a[data-view="housing"], #tabbar a[data-view="asset"]');
   if (tbH && tbH.dataset.view !== (hon ? 'housing' : 'asset')) { tbH.dataset.view = hon ? 'housing' : 'asset'; tbH.innerHTML = hon ? '<i>⌂</i>청약' : '<i>△</i>자산'; }
   const nvH = $('#nav a[data-view="housing"]'); if (nvH) nvH.hidden = !hon;
+  const nvP = $('#nav a[data-view="point"]'); if (nvP) nvP.hidden = !refVals('포인트구분').length;   // 포인트를 안 쓰는 가계부에서는 숨김
   $('#assetPrivacyToggle').style.display = S.view === 'housing' ? 'none' : '';
   $('.ym').style.visibility = ['set', 'more', 'review', 'housing'].includes(S.view) ? 'hidden' : '';
   $$('#nav a, #tabbar a').forEach(a => a.classList.toggle('on', a.dataset.view === S.view ||
-    (a.dataset.view === 'more' && ['fixed', 'goal', 'year', 'set', 'more', 'review', 'close', 'asset'].includes(S.view) && !$(`#tabbar a[data-view="${S.view}"]`))));
+    (a.dataset.view === 'more' && ['fixed', 'goal', 'year', 'set', 'more', 'review', 'close', 'asset', 'point'].includes(S.view) && !$(`#tabbar a[data-view="${S.view}"]`))));
   const rvN = $('#navReviewN'); if (rvN) { const q = reviewQueue(), n = q.unc.length + q.sug.length + q.dup.length; rvN.textContent = n || ''; }
   $('#view').onchange = null; $('#view').onclick = null;
   document.body.classList.toggle('v-home', S.view === 'home');
@@ -3655,10 +3657,37 @@ function drawAnalysis(y, m) {
     options: { interaction: { mode: 'index', intersect: false }, scales: { x: xCat({ stacked: true }), y: yMoney({ stacked: true }) } } });
 }
 
+/* 복지포인트 화면 — 잔액·받은 금액·사용 내역을 한곳에 (해가 바뀌면 남은 포인트는 소멸, 새 금액으로 시작) */
+function vPoint() {
+  const { y, m } = S, pts = points(y, m);
+  if (!pts.length) return '<div class="card empty">설정에서 복지포인트 구분을 먼저 만들어 주세요</div>';
+  const tot = k => sum(pts, p => p[k]), left = tot('left');
+  const uses = txYear(y).filter(t => t.포인트구분 && +t.날짜.slice(5, 7) <= m).sort((a, b) => b.날짜.localeCompare(a.날짜));
+  const months = uniq(uses.map(t => +t.날짜.slice(5, 7)));
+  return `
+  <div class="strip">
+    <div><div class="eyebrow">남은 포인트</div><div class="mid" style="${left < 0 ? 'color:var(--bad-ink)' : ''}">${yen(left)}</div><div class="xs muted">${m}월까지 기준</div></div>
+    <div><div class="eyebrow">${y}년에 받은 포인트</div><div class="mid">${yen(tot('total'))}</div><div class="xs muted">1월부터 누적</div></div>
+    <div><div class="eyebrow">${m}월에 쓴 포인트</div><div class="mid">${yen(tot('used'))}</div><div class="xs muted">올해 ${won(sum(uses, t => t.금액))}</div></div>
+  </div>
+  <div class="g mt">
+    <div class="card c6"><div class="card-h"><h3>종류별 잔액</h3></div>
+      ${tot('total') ? '' : `<div class="small sub" style="margin-bottom:8px">${y}년에 받은 포인트가 아직 없어요. 아래에서 적어 주세요.</div>`}
+      ${pts.map(p => `<div style="padding:9px 0"><div class="between small"><span>${esc(p.k)}</span><b class="tnum" style="${p.left < 0 ? 'color:var(--bad-ink)' : ''}">${won(p.left)}</b></div>
+        <div style="margin:6px 0 4px">${track(p.cum, p.total, css('--accent'))}</div><div class="xs muted">받음 ${w(p.total)} · 사용 ${w(p.cum)}</div></div>`).join('')}
+      <button class="btn block mt" onclick="openPointForm(${y},${m})">받은 포인트 적기</button>
+      <button class="btn ghost block" style="margin-top:8px" onclick="openTxForm(null,{결제수단:'복지포인트'})">쓴 포인트 적기</button>
+      <p class="xs muted" style="margin-bottom:0">남은 포인트는 ${y}년이 지나면 사라지고, 새해에는 0원부터 다시 시작해요.</p></div>
+    <div class="card c6"><div class="card-h"><h3>${y}년 사용 내역</h3><span class="aside">${uses.length}건 · 누르면 수정</span></div>
+      ${months.map(k => { const l = uses.filter(t => +t.날짜.slice(5, 7) === k); return `<div class="between small" style="margin:14px 0 2px"><b>${k}월</b><span class="sub">${won(sum(l, t => t.금액))}</span></div>${l.map(pointRow).join('')}`; }).join('') || '<div class="empty">아직 쓴 포인트가 없어요</div>'}</div>
+  </div>`;
+}
+const pointRow = t => `<div class="li click" onclick="openTxForm(S.data.거래내역.find(x=>x.ID==='${t.ID}'))"><div class="main"><b>${esc(t.내용 || t.소분류)}</b><small>${+t.날짜.slice(5, 7)}/${+t.날짜.slice(8, 10)} · ${esc(t.포인트구분)} · ${esc(t.소분류)}</small></div><span class="amt">−${w(t.금액)}</span></div>`;
+
 function openPointForm(y, m) {
   const pts = points(y, m);
   openModal(`${m}월 복지포인트`, `
-    <p class="small sub" style="margin-top:0">총액은 <b>연초부터 누적 부여된 금액</b>, 조정은 이월·소멸 등 사용액 보정(+/−)이에요.</p>
+    <p class="small sub" style="margin-top:0"><b>누적 부여총액</b>에는 ${y}년 1월부터 받은 금액을 모두 더해 적어요. 다음 달부터는 그대로 이어져요.<br><b>조정</b>은 잔액이 실제와 다를 때만 써요. 더하면 잔액이 줄고, 빼기(−)로 적으면 늘어요.</p>
     <table><thead><tr><th>구분</th><th class="n">누적 부여총액</th><th class="n">조정</th></tr></thead><tbody>
     ${pts.map(p => `<tr><td>${p.k}</td><td><input class="inp cell-in money" data-k="${p.k}" data-f="부여총액" value="${p.total || ''}" placeholder="미입력"></td><td><input class="inp cell-in money" data-neg="1" data-k="${p.k}" data-f="조정" value="${p.adj || ''}" placeholder="없음"></td></tr>`).join('')}
     </tbody></table>
@@ -4388,7 +4417,7 @@ function applyTheme(v) {
 
 /* 모바일 더보기 */
 function vMore() {
-  return `<div class="card">${[...(feat('청약') ? [['asset', '자산', '순자산·항목별 잔액·미국주식'], ['housing', '청약·주거', 'SH·LH·청약홈 공고와 마감 알림']] : []), ['close', '월 마감 점검', '이번 달 마감 전에 확인할 것'], ['review', '분류 검토함', '미분류·자동 제안·중복 의심 정리'], ['fixed', '고정지출', '구독·월세·보험 관리'], ['goal', '예산·저축 목표', '이번 달 예산과 저축 계획'], ['year', '연간 결산', '1년 한눈에 보기'], ['set', '설정', '분류·목표·테마']].map(([v, t, s]) =>
+  return `<div class="card">${[...(feat('청약') ? [['asset', '자산', '순자산·항목별 잔액·미국주식'], ['housing', '청약·주거', 'SH·LH·청약홈 공고와 마감 알림']] : []), ...(refVals('포인트구분').length ? [['point', '복지포인트', '잔액 확인·받은 포인트 적기·사용 내역']] : []), ['close', '월 마감 점검', '이번 달 마감 전에 확인할 것'], ['review', '분류 검토함', '미분류·자동 제안·중복 의심 정리'], ['fixed', '고정지출', '구독·월세·보험 관리'], ['goal', '예산·저축 목표', '이번 달 예산과 저축 계획'], ['year', '연간 결산', '1년 한눈에 보기'], ['set', '설정', '분류·목표·테마']].map(([v, t, s]) =>
     `<div class="li click" onclick="go('${v}')"><div class="main"><b>${t}</b><small>${s}</small></div><span class="muted">›</span></div>`).join('')}</div>`;
 }
 
