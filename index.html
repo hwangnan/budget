@@ -350,6 +350,12 @@ td.heat { position: relative; }
 .strip > div { padding: 14px 16px; border-right: 1px solid var(--line); }
 .strip > div:last-child { border-right: 0; }
 .strip .mid { font-size: 19px; }
+.strip > .debt { background: color-mix(in srgb, var(--bad) 10%, var(--surface)); border-radius: 13px; }
+.strip > .debt .eyebrow, .strip > .debt .mid, .strip > .debt .mid .unit, .strip > .debt .xs, .debt-left { color: var(--bad-ink); }
+.strip > .debt .mid { font-weight: 800; }
+.strip > .debt.clear { background: color-mix(in srgb, var(--good) 10%, var(--surface)); }
+.strip > .debt.clear .eyebrow, .strip > .debt.clear .mid, .strip > .debt.clear .mid .unit, .strip > .debt.clear .xs { color: var(--good-ink); }
+.li small .debt-left { display: inline; font-size: inherit; font-weight: 700; }
 
 /* fixed timeline */
 .tl { position: relative; height: 92px; margin: 8px 6px 4px; }
@@ -2845,6 +2851,49 @@ function fxEndTag(f, y, m) {
   const left = ymNo(e) - (y * 12 + m), when = (+e.slice(0, 4) !== y ? e.slice(0, 4) + '년 ' : '') + +e.slice(5, 7) + '월';
   return left < 0 ? `${when}에 끝남` : left ? `${when}까지 · ${left}개월 남음` : '이 달이 마지막';
 }
+/** 마지막 달이 있는 항목: 이 달 다음부터 마지막 달까지 금액을 채운 줄들을 돌려줌 (해가 바뀌면 그 해 줄을 새로 만듦, 저장은 부르는 쪽).
+    빈 달은 채우고, 고치기 전 금액(old)과 같은 달은 새 금액으로 바꿈. 0이나 따로 적은 금액은 그대로 두고, 따로 적은 금액은 그 뒤로 이어짐.
+    f: 이 달 금액까지 반영된 줄 · key0: 이름·분류를 바꾸기 전 묶음 */
+function fixedFill(f, m, old, end, key0, rows) {
+  const y = +f.연도, last = ymNo(end), out = new Map(), blank = v => v === '' || v == null;
+  const rowOf = yy => {
+    if (yy === y) return f;
+    if (!out.has(yy)) {
+      const r = rows.find(x => +x.연도 === yy && x.ID !== f.ID && (fxKey(x) === key0 || fxKey(x) === fxKey(f)));
+      out.set(yy, r ? Object.assign({}, r, { 대분류: f.대분류, 항목: f.항목 }) : Object.assign({}, f, { ID: '', 연도: yy }, ...MONTHS.map((_, i) => ({ [i + 1 + '월']: '' }))));
+    }
+    return out.get(yy);
+  };
+  let base = 0; for (let k = m; k >= 1 && !base; k--) base = num(f[k + '월']);
+  for (let t = y * 12 + m + 1; t <= last; t++) {
+    const yy = Math.floor((t - 1) / 12), r = rowOf(yy), k = t - yy * 12 + '월', v = r[k];
+    if (blank(v) || (num(old) && num(v) === num(old))) { if (base) r[k] = base; }
+    else if (num(v)) base = num(v);
+  }
+  return [...out.values()];
+}
+/** 분류가 '부채'인 고정지출의 남은 금액 = 마지막 달까지 앞으로 낼 돈의 합. 적어 둔 달은 그 금액, 아직 안 적은 달은 바로 전 금액으로 계산.
+    이번 달은 결제일이 지나기 전까지 포함, 다른 달을 볼 때는 그 달을 낸 뒤 기준. 마지막 달이 없으면 null */
+const isDebt = f => f.대분류 === '부채';
+function debtLeft(f, y, m) {
+  const e = fxEnd(f); if (!e) return null;
+  const [ty, tm, td] = todayYM(), due = y === ty && m === tm && td <= (payDay(f.결제일, y, m) || daysIn(y, m));
+  const cell = (r, k) => { const v = r ? r[k + '월'] : ''; return v === '' || v == null ? null : num(v); }, rec = k => cell(f, k);
+  const rowIn = yy => (yy === +f.연도 ? f : D().고정지출.find(x => +x.연도 === yy && fxKey(x) === fxKey(f)));
+  const ks = MONTHS.map((_, i) => i + 1), before = ks.filter(k => k <= m && rec(k)).pop(), after = ks.find(k => rec(k));
+  let base = rec(before || after) || 0, amt = 0, n = 0;
+  for (let t = y * 12 + m + (due ? 0 : 1); t <= ymNo(e); t++) {
+    const yy = Math.floor((t - 1) / 12), v = cell(rowIn(yy), t - yy * 12);
+    if (v) base = v;
+    amt += v == null ? base : v; n++;
+  }
+  return { amt, n, end: e };
+}
+function debtTile(list, y, m) {
+  const known = list.map(f => debtLeft(f, y, m)).filter(Boolean), none = list.length - known.length, last = known.map(d => d.end).sort().pop(), months = Math.max(0, ...known.map(d => d.n)), tot = sum(known, d => d.amt);
+  const sub = [known.length && (months ? `${months}개월 남음 · ${last.slice(0, 4)}년 ${+last.slice(5, 7)}월 끝` : '다 갚았어요'), none && `마지막 달 미정 ${none}개${known.length ? '는 빠짐' : ''}`].filter(Boolean).join('<br>');
+  return `<div class="debt${known.length && !tot ? ' clear' : ''}"><div class="eyebrow" data-tip="분류가 '부채'인 항목을 마지막 달까지 앞으로 낼 금액으로 더했어요.&#10;이번 달 몫은 결제일이 지나면 빠져요.&#10;이자가 들어 있으면 이자까지 포함된 금액이에요.">남은 부채<i class="tip-i">i</i></div><div class="mid">${known.length ? yen(tot) : '-'}</div><div class="xs">${sub}</div></div>`;
+}
 function fxPrev(f, m) { for (let k = m - 1; k >= 1; k--) { const p = f[k + '월']; if (p !== '' && p != null) return num(p); } return null; }
 function fxProjected(f, m) {
   const v = f[m + '월'];
@@ -2893,7 +2942,7 @@ const fixedCardHit = (f, y, m) => (D().고정중복 || []).find(t => t.고정ID 
     12월 → 다음 해 1월: 같은 항목이 있으면 그 줄의 1월에, 없으면 1월만 채운 새 줄로.
     added = 다음 해 목록에 아예 없는 항목. 이미 시작한 해라면 사용자가 지운 것일 수 있어 '비어 있음' 안내에서는 뺌 */
 function fxCopyPlan(y, m) {
-  const [ny, nm] = nextYM(y, m), nk = nm + '월', used = new Set(), todo = [], added = [], rows = [], started = ny === y || fixedOf(ny).length > 0;
+  const [ny, nm] = nextYM(y, m), nk = nm + '월', used = new Set(), todo = [], added = [], rows = [], started = ny === y || fixedOf(ny).some(x => !fxEnd(x));   // 마지막 달 때문에 미리 생긴 줄만 있으면 아직 시작 안 한 해
   let kept = 0, noAmt = 0;
   fixedOf(y).filter(isActive).forEach(f => {
     const v = f[m + '월'];
@@ -3985,7 +4034,7 @@ function vFixed() {
   const { y, m } = S, [ty, tm, td] = todayYM(), isCur = y === ty && m === tm;
   const all = fixedOf(y), items = S.fixAll ? all : all.filter(f => isActive(f) && !(fxOver(f, y, m) && !fxAmt(f, m)));
   const [py, pm] = prevYM(y, m), pull = fxCopyPlan(py, pm);
-  const monthly = sum(all, f => fxAmt(f, m));
+  const monthly = sum(all, f => fxAmt(f, m)), debts = all.filter(f => isActive(f) && isDebt(f));
   const subs = all.filter(f => isActive(f) && f.대분류 === '기타' && fxAmt(f, m));
   const savable = all.filter(f => isActive(f) && f.지출평가 === '절약 가능' && fxAmt(f, m));
   const next = isCur ? upcomingList(y, m).find(x => x.kind.startsWith('고정') && x.d) : null;
@@ -3997,8 +4046,9 @@ function vFixed() {
   return `
   <div class="strip">
     <div><div class="eyebrow">${m}월 고정지출</div><div class="mid">${yen(monthly)}</div></div>
+    ${debts.length ? debtTile(debts, y, m) : ''}
     <div><div class="eyebrow">구독·멤버십 (기타)</div><div class="mid">${subs.length}<span class="unit">개</span> <span class="small sub">${won(sum(subs, f => fxAmt(f, m)))}</span></div></div>
-    <div><div class="eyebrow">절약 가능 항목</div><div class="mid">${yen(sum(savable, f => fxAmt(f, m)))}</div><div class="xs muted">해지하면 연 ${man(sum(savable, f => fxAmt(f, m)) * 12)}원</div></div>
+    ${debts.length ? '' : `<div><div class="eyebrow">절약 가능 항목</div><div class="mid">${yen(sum(savable, f => fxAmt(f, m)))}</div><div class="xs muted">해지하면 연 ${man(sum(savable, f => fxAmt(f, m)) * 12)}원</div></div>`}
     <div><div class="eyebrow">다음 결제</div>${next ? `<div class="mid">${next.d - td === 0 ? '오늘' : 'D-' + (next.d - td)}</div><div class="xs muted ellipsis">${esc(next.name)} ${won(next.amt)}</div>` : '<div class="mid muted">-</div>'}</div>
   </div>
 
@@ -4021,7 +4071,7 @@ function vFixed() {
         return `<div class="day-h" style="position:static"><span><i class="dot" style="background:${pal(gi)};margin-right:6px"></i>${esc(g)}</span><span class="grow"></span><span class="tnum">${w(sum(arr, f => fxAmt(f, m)))}</span></div>` +
           arr.map(f => `<div class="li click ${isActive(f) ? '' : 'dim'}" style="${isActive(f) ? '' : 'opacity:.5'}" onclick="openFixedForm('${f.ID}')">
             <div class="main"><b>${esc(f.항목)} ${isActive(f) ? '' : `<span class="tag">${esc(f.상태)}</span>`}${f.지출평가 === '절약 가능' ? ' <span class="tag">절약가능</span>' : ''}${isActive(f) && fxEnd(f) ? ` <span class="tag">${fxEndTag(f, y, m)}</span>` : ''}</b>
-              <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}${(h => h ? ` · 카드 결제 확인 ${+h.날짜.slice(5, 7)}/${+h.날짜.slice(8, 10)}` : '')(fixedCardHit(f, y, S.m))}</small></div>
+              <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}${(d => d && d.amt ? ` · <b class="debt-left">남은 ${won(d.amt)}</b>` : '')(isDebt(f) && isActive(f) ? debtLeft(f, y, m) : null)}${(h => h ? ` · 카드 결제 확인 ${+h.날짜.slice(5, 7)}/${+h.날짜.slice(8, 10)}` : '')(fixedCardHit(f, y, S.m))}</small></div>
             ${spark(f)}<span class="amt" style="min-width:76px;text-align:right">${fxCell(f, m)}</span>
             <button type="button" class="row-del" title="이 항목 삭제" aria-label="${esc(f.항목)} 삭제" onclick="event.stopPropagation();deleteFixedItem('${f.ID}')">✕</button></div>`).join('');
       }).join('') || '<div class="empty">고정지출이 없어요</div>'}
@@ -4125,10 +4175,10 @@ function openFixedForm(id) {
       <div class="field c6 keep"><label>상태</label><div class="seg" id="xState">${['사용중', '해지', '종료'].map(v => `<button data-v="${v}" class="${v === f.상태 ? 'on' : ''}">${v}</button>`).join('')}</div></div>
     </div>
     <div class="field keep"><label>${y}년 ${S.m}월 금액</label><input class="inp money" id="xCur" value="${v0}" placeholder="${id && fxProjected(f, S.m) ? '예상 ' + w(fxAmt(f, S.m)) : '예) 17,000'}">
-      <div class="xs muted" style="margin-top:5px">${S.m}월만 바뀌고 다른 달은 그대로예요 · 안 낸 달은 0</div>
+      <div class="xs muted" style="margin-top:5px" id="xHint"></div>
       <div class="fx-same" id="xSame" hidden>✓ ${nm}월에도 같은 금액이 들어 있어요</div><label class="fx-next" id="xNextRow"><input type="checkbox" id="xNext"><span id="xNextText"></span></label></div>
-    <div class="field keep"><label>마지막 달 <span class="muted" style="font-weight:400">— 계속 나가면 비워 두세요</span></label><input type="month" class="inp" id="xEnd" value="${end0}" placeholder="예) 2027-06">
-      <div class="xs muted" style="margin-top:5px">이 달까지만 나가고, 다음 달부터는 복사에서 빠져요</div></div>
+    <div class="field keep"><label>마지막 달 <span class="muted" style="font-weight:400">— 정하면 그달까지 금액이 자동으로 들어가요</span></label><input type="month" class="inp" id="xEnd" value="${end0}" placeholder="예) 2027-06">
+      <div class="xs muted" style="margin-top:5px">할부·대출처럼 끝나는 달이 있을 때만 적으세요. 계속 나가면 비워 두세요</div></div>
     <div class="field" id="xCardBox"><label>카드 알림에 찍히는 이름</label><input class="inp" id="xCard" list="xCardNames" value="${esc(link0)}" placeholder="예) 쿠팡(와우멤버십)" autocomplete="off">
       <datalist id="xCardNames">${uniq(D().거래내역.concat(D().고정중복 || []).filter(t => /^hana_/.test(t.ID)).map(t => t.내용)).filter(Boolean).map(v => `<option value="${esc(v)}">`).join('')}</datalist>
       <div class="xs muted" style="margin-top:5px">적어 두면 이름과 금액이 똑같은 하나카드 알림은 거래내역에 따로 넣지 않아요</div></div>
@@ -4138,12 +4188,13 @@ function openFixedForm(id) {
   segPick('#xEval'); segPick('#xState');
   // 다음 달 상태에 맞춰: 비어 있음 → 넣기 / 다른 금액 → 바꾸기 / 이미 같음 → 물어보지 않고 알려만 줌
   const showNext = () => {
-    const st = nextState($('#xCur').value, nv);
+    const auto = !!$('#xEnd').value, st = auto ? 'none' : nextState($('#xCur').value, nv);
+    $('#xHint').textContent = auto ? `${S.m}월부터 마지막 달까지 이 금액으로 들어가요 · 안 낸 달은 0` : `${S.m}월만 바뀌고 다른 달은 그대로예요 · 안 낸 달은 0`;
     $('#xSame').hidden = st !== 'same'; $('#xNextRow').hidden = st === 'same' || st === 'none';
     if ($('#xNextRow').hidden) $('#xNext').checked = false;
     $('#xNextText').innerHTML = st === 'diff' ? `${nm}월도 이 금액으로 바꾸기 <span class="muted">(지금 ${w(nv)})</span>` : `${nm}월에도 이 금액 넣기 <span class="muted">(지금 비어 있음)</span>`;
   };
-  $('#xCur').addEventListener('input', showNext); showNext();
+  $('#xCur').addEventListener('input', showNext); $('#xEnd').addEventListener('input', showNext); $('#xEnd').addEventListener('change', showNext); showNext();
   const showCard = () => { $('#xCardBox').hidden = !/하나/.test($('#xPay').value) && !$('#xCard').value; };
   $('#xPay').onchange = showCard; showCard();
   $('#xSave').onclick = async () => {
@@ -4156,14 +4207,23 @@ function openFixedForm(id) {
     if (also && f[mk] === '') return toast(`${nm}월에도 넣으려면 금액을 적어 주세요`);
     if (also && end && ny * 12 + nm > ymNo(end)) return toast(`마지막 달이 ${+end.slice(5, 7)}월이라 ${nm}월에는 넣을 수 없어요`);
     if (also && ny === y) f[nk] = f[mk];
-    // 마지막 달 뒤에 이미 적어 둔 금액이 있으면 비울지 물어봄 (같은 해)
-    const late = end && end !== end0 ? MONTHS.map((_, i) => i + 1).filter(k => y * 12 + k > ymNo(end) && num(f[k + '월'])) : [];
-    if (late.length && (await ask(`마지막 달 뒤인 ${late.map(k => k + '월').join(', ')}에 금액이 적혀 있어요.\n비울까요? '취소'를 누르면 금액은 그대로 두고 저장해요.`, '비우기'))) late.forEach(k => (f[k + '월'] = ''));
-    const saved = await call('saveFixed', f);
+    const on = isActive(f), cutNo = end ? (on ? ymNo(end) : y * 12 + S.m) : 0;
+    if (end && ymNo(end) > (y + 40) * 12) return toast('마지막 달 연도를 확인하세요');
+    const extra = end && on ? fixedFill(f, S.m, v0, end, key0, D().고정지출) : [];
+    // 마지막 달(해지면 이 달) 뒤에 금액이 적혀 있으면 비울지 물어봄. 다른 해 줄도 함께
+    if (end) {
+      const sameRows = [f].concat(extra, D().고정지출.filter(x => x.ID !== f.ID && +x.연도 > y && fxKey(x) === key0 && !extra.some(e => e.ID === x.ID)).map(x => Object.assign({}, x)));
+      const late = []; sameRows.forEach(r => MONTHS.forEach((_, i) => { if (+r.연도 * 12 + i + 1 > cutNo && num(r[i + 1 + '월'])) late.push([r, i + 1]); }));
+      const nm1 = ([r, k]) => `${+r.연도 !== y ? r.연도 + '년 ' : ''}${k}월`;
+      if (late.length && (await ask(`${on ? '마지막 달' : S.m + '월'} 뒤에도 금액이 적혀 있어요.\n(${nm1(late[0])}${late.length > 1 ? ` ~ ${nm1(late[late.length - 1])}, ${late.length}개월` : ''})\n비울까요? '취소'를 누르면 그 금액은 그대로 두고 저장해요.`, '비우기')))
+        late.forEach(([r, k]) => { r[k + '월'] = ''; if (r !== f && !extra.includes(r)) extra.push(r); });
+    }
+    const saved = await call('saveFixed', f); f.ID = saved.ID;
     if (also && ny !== y) {
       const t = nx || D().고정지출.find(x => +x.연도 === ny && x.항목 === f.항목 && x[nk] === '') || Object.assign({}, f, { ID: '', 연도: ny }, ...MONTHS.map((_, i) => ({ [i + 1 + '월']: '' })));
       putFixed(await call('saveFixed', Object.assign({}, t, { [nk]: f[mk] })));
     }
+    for (const r of extra) putFixed(await call('saveFixed', r));
     const ends = fixedEnds(), key = fxKey(f), patch = {};
     if ((ends[key] || '') !== end || (key !== key0 && ends[key0])) {
       if (id && key !== key0 && !D().고정지출.some(x => x.ID !== f.ID && fxKey(x) === key0)) delete ends[key0];
@@ -4181,17 +4241,18 @@ function openFixedForm(id) {
       const map = await call('saveSettings', patch);
       D().설정 = Object.keys(map).map(k => ({ 키: k, 값: map[k] }));
     }
-    closeModal(); toast('저장했어요'); render();
+    closeModal(); toast(end && on ? `${end.slice(0, 4)}년 ${+end.slice(5, 7)}월까지 넣었어요` : '저장했어요'); render();
   };
   if (id) $('#xDel').onclick = () => deleteFixedItem(id, true);
 }
 /** 고정지출 항목 삭제 — 목록의 ✕ 와 수정 창의 '삭제'가 함께 씀. 기록이 있는 항목이면 '해지'를 권하고, 비어 있는 항목은 바로 확인만 */
 async function deleteFixedItem(id, fromModal) {
   const f = D().고정지출.find(x => x.ID === id); if (!f) return;
+  const later = fxEnd(f) ? D().고정지출.filter(x => +x.연도 > +f.연도 && fxKey(x) === fxKey(f)) : [];   // 마지막 달 때문에 미리 생긴 다음 해 줄
   const used = MONTHS.filter((_, i) => f[i + 1 + '월'] !== '' && f[i + 1 + '월'] != null).length;
   const msg = used ? `‘${f.항목}’을 삭제할까요?\n${f.연도}년 ${used}개월 기록도 함께 사라져서 지난 달 합계가 바뀌어요.\n그만 내는 거라면 상태를 ‘해지’로 바꾸는 걸 추천해요.` : `‘${f.항목}’을 삭제할까요?\n금액 기록이 없는 항목이라 다른 숫자는 바뀌지 않아요.`;
-  if (!(await ask(msg, '삭제', true))) return;
-  await call('deleteFixed', id); D().고정지출 = D().고정지출.filter(x => x.ID !== id);
+  if (!(await ask(msg + (later.length ? `\n${later.map(x => x.연도 + '년').join(', ')}에 미리 들어간 금액도 함께 삭제돼요.` : ''), '삭제', true))) return;
+  for (const k of later.map(x => x.ID).concat(id)) { await call('deleteFixed', k); D().고정지출 = D().고정지출.filter(x => x.ID !== k); }
   const ends = fixedEnds();   // 같은 이름을 나중에 새로 만들 때 옛 마지막 달이 따라오지 않게
   if (ends[fxKey(f)] && !D().고정지출.some(x => fxKey(x) === fxKey(f))) {
     delete ends[fxKey(f)]; const map = await call('saveSettings', { 고정마지막달: JSON.stringify(ends) }); D().설정 = Object.keys(map).map(k => ({ 키: k, 값: map[k] }));
