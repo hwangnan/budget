@@ -608,6 +608,10 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 
 /* 고정지출 입력: 기본 금액·기간 → 예외 달 */
 .fx-pull { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--accent-soft); border-radius: 12px; padding: 11px 14px; margin: 4px 0 10px; font-size: 13px; }
+.inc-copy label.main { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.inc-copy label.main input { width: 20px; height: 20px; flex: none; accent-color: var(--ink); }
+.inc-copy label.main small { display: block; }
+.inc-copy .inp { width: 132px; flex: none; text-align: right; }
 #xSummary { margin-top: 2px; }
 .inp.exc { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); }
 .inp.off { opacity: .55; }
@@ -861,6 +865,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
         <a data-view="tx">거래내역 <span class="k">N</span></a>
         <a data-view="review">분류 검토함 <span class="nav-badge" id="navReviewN"></span></a>
         <a data-view="close">월 마감 점검</a>
+        <a data-view="income">수입</a>
         <a data-view="fixed">고정지출</a>
         <a data-view="goal">예산·저축 목표</a>
         <a data-view="asset">자산</a>
@@ -3183,8 +3188,8 @@ function toggleAssetPrivacy() {
 }
 
 /* ═════════════ 라우팅 ═════════════ */
-const TITLES = { home: '홈', tx: '거래내역', review: '분류 검토함', close: '월 마감 점검', fixed: '고정지출', goal: '예산·저축 목표', asset: '자산', year: '연간 결산', set: '설정', more: '더보기', housing: '청약·주거', point: '복지포인트' };
-const VIEWS = { home: vHome, tx: vTx, review: vReview, close: vClose, fixed: vFixed, goal: vGoal, asset: vAsset, year: vYear, set: vSet, more: vMore, point: vPoint, ...(typeof vHousing === 'function' ? { housing: vHousing } : {}) };   // HousingUi.html (검사 스크립트는 따로 안 불러올 수 있음)
+const TITLES = { home: '홈', tx: '거래내역', review: '분류 검토함', close: '월 마감 점검', income: '수입', fixed: '고정지출', goal: '예산·저축 목표', asset: '자산', year: '연간 결산', set: '설정', more: '더보기', housing: '청약·주거', point: '복지포인트' };
+const VIEWS = { home: vHome, tx: vTx, review: vReview, close: vClose, income: vIncome, fixed: vFixed, goal: vGoal, asset: vAsset, year: vYear, set: vSet, more: vMore, point: vPoint, ...(typeof vHousing === 'function' ? { housing: vHousing } : {}) };   // HousingUi.html (검사 스크립트는 따로 안 불러올 수 있음)
 const YEAR_ONLY = ['year'];
 
 function render() {
@@ -3205,7 +3210,7 @@ function render() {
   $('#assetPrivacyToggle').style.display = S.view === 'housing' ? 'none' : '';
   $('.ym').style.visibility = ['set', 'more', 'review', 'housing'].includes(S.view) ? 'hidden' : '';
   $$('#nav a, #tabbar a').forEach(a => a.classList.toggle('on', a.dataset.view === S.view ||
-    (a.dataset.view === 'more' && ['fixed', 'goal', 'year', 'set', 'more', 'review', 'close', 'asset', 'point'].includes(S.view) && !$(`#tabbar a[data-view="${S.view}"]`))));
+    (a.dataset.view === 'more' && ['income', 'fixed', 'goal', 'year', 'set', 'more', 'review', 'close', 'asset', 'point'].includes(S.view) && !$(`#tabbar a[data-view="${S.view}"]`))));
   const rvN = $('#navReviewN'); if (rvN) { const q = reviewQueue(), n = q.unc.length + q.sug.length + q.dup.length; rvN.textContent = n || ''; }
   $('#view').onchange = null; $('#view').onclick = null;
   document.body.classList.toggle('v-home', S.view === 'home');
@@ -3846,7 +3851,7 @@ function buildTxForm(host, { tx, preset, inline }) {
       </div>
       <input class="inp amt" data-i="amt" inputmode="numeric" placeholder="0원" value="${f.금액 ? w(f.금액) : ''}">
       <div class="quick">${[1000, 5000, 10000, 50000].map(v => `<button data-add="${v}">+${man(v)}</button>`).join('')}<button data-add="0">지우기</button></div>
-      ${freq.length && !inline ? `<div class="field mt"><label>자주 쓰는 내역</label><div class="chips">${freq.slice(0, 6).map(({ t }, i) => `<button class="chip" data-freq="${i}">${esc(t.내용)} <span class="muted">${man(t.금액)}</span></button>`).join('')}</div></div>` : ''}
+      ${freq.length && !inline && !inc ? `<div class="field mt"><label>자주 쓰는 내역</label><div class="chips">${freq.slice(0, 6).map(({ t }, i) => `<button class="chip" data-freq="${i}">${esc(t.내용)} <span class="muted">${man(t.금액)}</span></button>`).join('')}</div></div>` : ''}
       <div class="field mt"><label>내용</label><input class="inp" data-i="memo" list="${listId}" placeholder="예전 내용을 고르면 분류가 자동으로 채워져요" value="${esc(f.내용)}">
         <datalist id="${listId}">${[...hist.keys()].slice(0, 300).map(k => `<option value="${esc(k)}">`).join('')}</datalist></div>
       ${inc ? '' : `<div class="field"><label>분류</label><div class="chips" data-g="big">${expCats().map(b => `<button class="chip ${f.대분류 === b ? 'on' : ''}" data-v="${b}"><i class="dot" style="background:${catColor(b)}"></i>${b}</button>`).join('')}</div></div>`}
@@ -4114,6 +4119,93 @@ async function deleteFixedItem(id, fromModal) {
   if (!(await ask(msg, '삭제', true))) return;
   await call('deleteFixed', id); D().고정지출 = D().고정지출.filter(x => x.ID !== id);
   if (fromModal) closeModal(); toast(`‘${f.항목}’을 삭제했어요`); render();
+}
+
+/* ═════════════ 3-1. 수입 ═════════════ */
+/* 거래내역의 '수입' 기록을 항목별로 보여 주는 화면. 따로 저장하는 시트가 없어 내역과 두 번 더해질 일이 없음 (2027-01-01) */
+const incName = t => t.소분류 || '기타수입';
+const incomeItems = y => uniq(ref('수입').map(r => r.소분류).filter(Boolean).concat(txYear(y).filter(t => t.구분 === '수입').map(incName)));
+/** 다른 달의 같은 날짜. 말일은 말일로, 없는 날짜는 그 달 마지막 날로 */
+function sameDayIn(date, y, m) {
+  const [a, b, d] = date.split('-').map(Number), last = daysIn(y, m);
+  return ymd(y, m, d === daysIn(a, b) ? last : Math.min(d, last));
+}
+/** 지난달 수입 가운데 이 달에 아직 없는 항목. on = 매달 들어오는 돈으로 보여 미리 골라 둘 것 (그 전달에도 있었거나 급여·연금류) */
+function incCopyPlan(y, m) {
+  const [py, pm] = prevYM(y, m), [qy, qm] = prevYM(py, pm), incs = (a, b) => txIn(a, b).filter(t => t.구분 === '수입');
+  const now = new Set(incs(y, m).map(incName)), before = new Set(incs(qy, qm).map(incName));
+  return { pm, rows: incs(py, pm).filter(t => !now.has(incName(t))).sort((a, b) => a.날짜.localeCompare(b.날짜))
+    .map(t => ({ t, name: incName(t), 날짜: sameDayIn(t.날짜, y, m), 금액: num(t.금액), on: before.has(incName(t)) || /급여|월급|연금/.test(incName(t)) })) };
+}
+function vIncome() {
+  const { y, m } = S, c = calc(y, m), p = calc(...prevYM(y, m)), names = incomeItems(y), future = isFutureYM(y, m);
+  const yr = txYear(y).filter(t => t.구분 === '수입'), of = (k, mo) => sum(yr.filter(t => incName(t) === k && +t.날짜.slice(5, 7) === mo), t => t.금액);
+  const byM = MONTHS.map((_, i) => sum(yr.filter(t => +t.날짜.slice(5, 7) === i + 1), t => t.금액)), cnt = byM.filter(Boolean).length, tot = sum(byM, v => v);
+  const plan = future ? { rows: [] } : incCopyPlan(y, m), miss = plan.rows.filter(r => r.on).length, diff = c.income - p.income;
+  return `
+  <div class="strip">
+    <div><div class="eyebrow">${m}월 수입</div><div class="mid">${yen(c.income)}</div></div>
+    <div><div class="eyebrow">지난달보다</div><div class="mid">${c.income && p.income ? (diff > 0 ? '+' : diff < 0 ? '−' : '') + yen(Math.abs(diff)) : '<span class="muted">-</span>'}</div></div>
+    <div><div class="eyebrow">${y}년 합계</div><div class="mid">${yen(tot)}</div></div>
+    <div><div class="eyebrow">월평균</div><div class="mid">${cnt ? yen(Math.round(tot / cnt)) : '<span class="muted">-</span>'}</div>${cnt ? `<div class="xs muted">수입이 있던 ${cnt}개월</div>` : ''}</div>
+  </div>
+  <div class="g mt">
+    <div class="card c8">
+      <div class="toolbar"><span class="grow xs muted">${future ? '아직 오지 않은 달이에요' : '고치면 이 달만 바뀌어요'}</span><button class="btn sm" id="incAdd">＋ 수입 추가</button></div>
+      ${miss ? `<div class="fx-pull"><span>${plan.pm}월에 있던 수입 <b>${miss}개</b>가 ${m}월에는 아직 없어요</span><button type="button" class="btn sm" id="incPull">지난달 수입 복사해 오기</button></div>` : ''}
+      ${names.map((k, i) => {
+        const arr = c.inc.filter(t => incName(t) === k).sort((a, b) => a.날짜.localeCompare(b.날짜)), dot = `<i class="dot" style="background:${pal(i)};margin-right:6px"></i>`;
+        return arr.length ? arr.map(t => `<div class="li click" data-inc-id="${esc(t.ID)}"><div class="main"><b>${dot}${esc(k)}</b><small>${m}월 ${+t.날짜.slice(8, 10)}일${t.내용 && t.내용 !== k ? ' · ' + esc(t.내용) : ''}</small></div><span class="amt">${w(t.금액)}</span></div>`).join('')
+          : `<div class="li click" data-inc-new="${esc(k)}"><div class="main"><b>${dot}${esc(k)}</b><small>눌러서 금액 적기</small></div><span class="amt muted">-</span></div>`;
+      }).join('') || '<div class="empty">설정에서 수입 항목을 먼저 추가하세요</div>'}
+    </div>
+    <div class="card c4"><div class="card-h"><h3>월별 추이</h3><span class="aside">${y}년</span></div><div class="chart sm"><canvas id="cInc"></canvas></div></div>
+  </div>
+  <details class="card mt" ontoggle="initTables(this)"><summary class="between"><b>${y}년 월별 표 보기</b><span class="muted small">펼치기 ▾</span></summary>
+    <div class="tbl-wrap sticky mt"><table>
+      <thead><tr><th>항목</th>${MONTHS.map((x, i) => `<th class="n" style="${i + 1 === m ? 'color:var(--ink)' : ''}">${x}</th>`).join('')}<th class="n">합계</th></tr></thead>
+      <tbody>${names.map(k => `<tr><td>${esc(k)}</td>${MONTHS.map((_, i) => `<td class="n">${of(k, i + 1) ? w(of(k, i + 1)) : '<span class="muted">-</span>'}</td>`).join('')}<td class="n"><b>${w(sum(MONTHS.map((_, i) => of(k, i + 1)), v => v))}</b></td></tr>`).join('')}
+      <tr class="total"><td>합계</td>${byM.map(v => `<td class="n">${w(v)}</td>`).join('')}<td class="n">${w(tot)}</td></tr></tbody>
+    </table></div></details>`;
+}
+vIncome.after = () => {
+  const { y, m } = S, names = incomeItems(y), yr = txYear(y).filter(t => t.구분 === '수입');
+  mkChart('cInc', { type: 'bar', data: { labels: MONTHS.map(x => x.replace('월', '')), datasets: names.map((k, i) => stackDs(k, MONTHS.map((_, j) => sum(yr.filter(t => incName(t) === k && +t.날짜.slice(5, 7) === j + 1), t => t.금액)), pal(i), i === names.length - 1)) },
+    options: { interaction: { mode: 'index', intersect: false }, scales: { x: xCat({ stacked: true }), y: yMoney({ stacked: true }) } } });
+  // 새로 적을 때 날짜: 같은 항목이 마지막으로 들어온 날 → 없으면 오늘(다른 달이면 그 달의 같은 날)
+  const add = k => {
+    const last = k && D().거래내역.filter(t => t.구분 === '수입' && incName(t) === k && t.날짜 && t.날짜 < ymd(y, m, 1)).sort((a, b) => b.날짜.localeCompare(a.날짜))[0];
+    openTxForm(null, { 구분: '수입', 소분류: k || '', 날짜: last ? sameDayIn(last.날짜, y, m) : isCurYM(y, m) ? S.today : ymd(y, m, Math.min(+S.today.slice(8, 10), daysIn(y, m))) });
+  };
+  $('#incAdd').onclick = () => add('');
+  $$('[data-inc-new]').forEach(el => (el.onclick = () => add(el.dataset.incNew)));
+  $$('[data-inc-id]').forEach(el => (el.onclick = () => openTxForm(D().거래내역.find(t => t.ID === el.dataset.incId))));
+  if ($('#incPull')) $('#incPull').onclick = () => openIncomeCopy(y, m);
+};
+/** 지난달 수입 복사 — 넣기 전에 뺄 것은 빼고 금액을 고칠 수 있음. 저장은 일반 거래와 같은 saveTx */
+function openIncomeCopy(y, m) {
+  const { pm, rows } = incCopyPlan(y, m);
+  if (!rows.length) return toast(`${m}월에 더 가져올 수입이 없어요`);
+  openModal(`${pm}월 수입 → ${m}월`, `
+    <p class="small sub" style="margin:0 0 6px">넣을 것만 체크하고, 달라진 금액은 바로 고치세요. ${m}월에만 들어가요.</p>
+    ${rows.map((r, i) => `<div class="li inc-copy"><label class="main"><input type="checkbox" data-ck="${i}" ${r.on ? 'checked' : ''}><span><b>${esc(r.name)}</b><small>${m}월 ${+r.날짜.slice(8, 10)}일${r.t.내용 && r.t.내용 !== r.name ? ' · ' + esc(r.t.내용) : ''}</small></span></label>
+      <input class="inp money" data-am="${i}" inputmode="numeric" aria-label="${esc(r.name)} 금액" value="${r.금액}"></div>`).join('')}
+    <div class="form-foot"><button class="btn ghost" data-close>취소</button><button class="btn" id="incGo">${m}월에 넣기</button></div>`);
+  $('#incGo').onclick = async () => {
+    const todo = rows.map((r, i) => Object.assign({}, r, { ok: $(`[data-ck="${i}"]`).checked, 금액: num($(`[data-am="${i}"]`).value) })).filter(r => r.ok);
+    if (!todo.length) return toast('넣을 수입을 체크하세요');
+    if (todo.some(r => !(r.금액 > 0))) return toast('금액을 확인하세요');
+    const btn = $('#incGo'); btn.disabled = true;
+    let n = 0;
+    try {
+      for (const r of todo) {
+        const saved = await call('saveTx', { ID: '', 날짜: r.날짜, 구분: '수입', 대분류: r.t.대분류, 소분류: r.t.소분류, 금액: r.금액, 내용: r.t.내용 || '', 결제수단: '', 지출평가: '', 포인트구분: '', 할부ID: '', 할부회차: '', 분류상태: '확정' }, false);
+        saved.등록일시 = saved.등록일시 || new Date().toISOString(); D().거래내역.push(saved); n++;
+      }
+      closeModal(); toast(`${m}월 수입 ${n}개를 넣었어요`); render();
+    } catch (e) { if (n) { closeModal(); render(); toast(`${n}개만 넣었어요. 나머지는 다시 눌러 주세요`); } }
+    finally { if (btn.isConnected) btn.disabled = false; }
+  };
 }
 
 /* ═════════════ 4. 예산·저축 목표 ═════════════ */
@@ -4440,7 +4532,7 @@ function applyTheme(v) {
 
 /* 모바일 더보기 */
 function vMore() {
-  return `<div class="card">${[...(feat('청약') ? [['asset', '자산', '순자산·항목별 잔액·미국주식'], ['housing', '청약·주거', 'SH·LH·청약홈 공고와 마감 알림']] : []), ...(refVals('포인트구분').length ? [['point', '복지포인트', '잔액 확인·받은 포인트 적기·사용 내역']] : []), ['close', '월 마감 점검', '이번 달 마감 전에 확인할 것'], ['review', '분류 검토함', '미분류·자동 제안·중복 의심 정리'], ['fixed', '고정지출', '구독·월세·보험 관리'], ['goal', '예산·저축 목표', '이번 달 예산과 저축 계획'], ['year', '연간 결산', '1년 한눈에 보기'], ['set', '설정', '분류·목표·테마']].map(([v, t, s]) =>
+  return `<div class="card">${[...(feat('청약') ? [['asset', '자산', '순자산·항목별 잔액·미국주식'], ['housing', '청약·주거', 'SH·LH·청약홈 공고와 마감 알림']] : []), ...(refVals('포인트구분').length ? [['point', '복지포인트', '잔액 확인·받은 포인트 적기·사용 내역']] : []), ['close', '월 마감 점검', '이번 달 마감 전에 확인할 것'], ['review', '분류 검토함', '미분류·자동 제안·중복 의심 정리'], ['income', '수입', '급여·연금 등 들어온 돈 관리'], ['fixed', '고정지출', '구독·월세·보험 관리'], ['goal', '예산·저축 목표', '이번 달 예산과 저축 계획'], ['year', '연간 결산', '1년 한눈에 보기'], ['set', '설정', '분류·목표·테마']].map(([v, t, s]) =>
     `<div class="li click" onclick="go('${v}')"><div class="main"><b>${t}</b><small>${s}</small></div><span class="muted">›</span></div>`).join('')}</div>`;
 }
 
