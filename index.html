@@ -608,6 +608,8 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 
 /* 고정지출 입력: 기본 금액·기간 → 예외 달 */
 .fx-pull { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: var(--accent-soft); border-radius: 12px; padding: 11px 14px; margin: 4px 0 10px; font-size: 13px; }
+.field label.fx-next { display: flex; align-items: center; gap: 9px; margin-top: 10px; font-size: 13px; cursor: pointer; }
+.fx-next input { width: 20px; height: 20px; flex: none; accent-color: var(--ink); }
 .inc-copy label.main { display: flex; align-items: center; gap: 10px; cursor: pointer; }
 .inc-copy label.main input { width: 20px; height: 20px; flex: none; accent-color: var(--ink); }
 .inc-copy label.main small { display: block; }
@@ -1995,7 +1997,7 @@ function monthCheck(y, m) {
     summary: dup.length || iss.length ? [iss.length && `수신 확인 ${iss.length}건`, dup.length && `중복 의심 ${dup.length}쌍`].filter(Boolean).join(' · ') : '없어요',
     detail: S.cardStatus ? '해석 실패 기록은 11월 1일 수신기 업데이트 뒤부터 쌓여요' : '카드 수신 기록을 확인하고 있어요' });
   // 3) 고정지출: 예상액으로 채운 항목 / 기록 없는 항목 (안 냈으면 0원으로 적으면 깔끔)
-  const act = fixedOf(y).filter(isActive), proj = act.filter(f => fxProjected(f, m)), blank = act.filter(f => (f[m + '월'] === '' || f[m + '월'] == null) && !fxProjected(f, m));
+  const act = fixedOf(y).filter(f => isActive(f) && !fxOver(f, y, m)), proj = act.filter(f => fxProjected(f, m)), blank = act.filter(f => (f[m + '월'] === '' || f[m + '월'] == null) && !fxProjected(f, m));
   // 진행 중인 이번 달은 아직 안 낸 게 정상이라 예상액은 '참고'(i). 지난 달인데 비어 있으면 '확인해 볼 것'(!)
   out.push({ key: 'fixed', title: '고정지출 입력', state: !(proj.length || blank.length) ? 'ok' : fut || (cur && !blank.length) ? 'info' : 'check', go: ['fixed'],
     summary: proj.length || blank.length ? [proj.length && `예상액 사용 ${proj.length}개 · ${won(sum(proj, f => fxAmt(f, m)))}`, blank.length && `기록 없음 ${blank.length}개`].filter(Boolean).join(' · ') : '모두 입력됨',
@@ -2829,12 +2831,24 @@ const todayYM = () => [+S.today.slice(0, 4), +S.today.slice(5, 7), +S.today.slic
 const isActive = f => !['해지', '종료', '미사용'].includes(f.상태);
 /* 고정지출 금액 — 아직 입력 안 한 '이번 달'만 사용중 항목에 한해 직전 달 금액을 '예상'으로 씀 (시트에는 저장 안 함).
    다음 달부터는 복사하거나 적기 전까지 비워 둠 (2026-12-28 사용자 요청) */
+/* 마지막 달 (2027-01-01 사용자 요청): 설정 '고정마지막달' = {분류|항목명: 'YYYY-MM'}. 그 다음 달부터 예상·복사·'비어 있음'에서 빠짐.
+   분류|항목명으로 묶어 해가 바뀌어 새 줄이 생겨도 이어짐. 이미 적어 둔 금액은 건드리지 않음 */
+const fxKey = f => f.대분류 + '|' + f.항목;
+const fixedEnds = () => { const v = jsonSetting('고정마지막달', {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
+const fxEnd = f => { const v = fixedEnds()[fxKey(f)]; return /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : ''; };
+const ymNo = v => +v.slice(0, 4) * 12 + +v.slice(5, 7);
+const fxOver = (f, y, m) => { const e = fxEnd(f); return !!e && y * 12 + m > ymNo(e); };
+function fxEndTag(f, y, m) {
+  const e = fxEnd(f); if (!e) return '';
+  const left = ymNo(e) - (y * 12 + m), when = (+e.slice(0, 4) !== y ? e.slice(0, 4) + '년 ' : '') + +e.slice(5, 7) + '월';
+  return left < 0 ? `${when}에 끝남` : left ? `${when}까지 · ${left}개월 남음` : '이 달이 마지막';
+}
 function fxPrev(f, m) { for (let k = m - 1; k >= 1; k--) { const p = f[k + '월']; if (p !== '' && p != null) return num(p); } return null; }
 function fxProjected(f, m) {
   const v = f[m + '월'];
   if ((v !== '' && v != null) || !isActive(f)) return false;
   const [ty, tm] = todayYM();
-  return +f.연도 === ty && m === tm && fxPrev(f, m) != null;
+  return +f.연도 === ty && m === tm && fxPrev(f, m) != null && !fxOver(f, ty, m);
 }
 function fxAmt(f, m) {
   const v = f[m + '월'];
@@ -2877,10 +2891,11 @@ const fixedCardHit = (f, y, m) => (D().고정중복 || []).find(t => t.고정ID 
     12월 → 다음 해 1월: 같은 항목이 있으면 그 줄의 1월에, 없으면 1월만 채운 새 줄로.
     added = 다음 해 목록에 아예 없는 항목. 이미 시작한 해라면 사용자가 지운 것일 수 있어 '비어 있음' 안내에서는 뺌 */
 function fxCopyPlan(y, m) {
-  const [ny, nm] = nextYM(y, m), nk = nm + '월', used = new Set(), todo = [], added = [], started = ny === y || fixedOf(ny).length > 0;
+  const [ny, nm] = nextYM(y, m), nk = nm + '월', used = new Set(), todo = [], added = [], rows = [], started = ny === y || fixedOf(ny).length > 0;
   let kept = 0, noAmt = 0;
   fixedOf(y).filter(isActive).forEach(f => {
     const v = f[m + '월'];
+    if (fxOver(f, ny, nm)) return;
     if ((v === '' || v == null) && !fxProjected(f, m)) { noAmt++; return; }
     let t = f;
     if (ny !== y) {
@@ -2889,10 +2904,12 @@ function fxCopyPlan(y, m) {
       if (t) used.add(t.ID);
       else { t = Object.assign({}, f, { ID: '', 연도: ny }); MONTHS.forEach((_, i) => (t[i + 1 + '월'] = '')); added.push(f.항목); }
     }
-    if (!isActive(t) || (t[nk] !== '' && t[nk] != null)) { kept++; return; }
+    const has = t[nk] !== '' && t[nk] != null;
+    if (isActive(t)) rows.push({ o: t, amt: fxAmt(f, m), has, cur: has ? num(t[nk]) : null, gone: !t.ID && started });
+    if (!isActive(t) || has) { kept++; return; }
     todo.push(Object.assign({}, t, { [nk]: fxAmt(f, m) }));
   });
-  return { ny, nm, todo, kept, noAmt, added, blank: started ? todo.filter(o => o.ID) : todo };
+  return { ny, nm, rows, todo, kept, noAmt, added, blank: started ? todo.filter(o => o.ID) : todo };
 }
 
 function elapsed(y, m) {
@@ -3964,7 +3981,7 @@ function buildTxForm(host, { tx, preset, inline }) {
 /* ═════════════ 3. 고정지출 ═════════════ */
 function vFixed() {
   const { y, m } = S, [ty, tm, td] = todayYM(), isCur = y === ty && m === tm;
-  const all = fixedOf(y), items = S.fixAll ? all : all.filter(isActive);
+  const all = fixedOf(y), items = S.fixAll ? all : all.filter(f => isActive(f) && !(fxOver(f, y, m) && !fxAmt(f, m)));
   const [py, pm] = prevYM(y, m), pull = fxCopyPlan(py, pm);
   const monthly = sum(all, f => fxAmt(f, m));
   const subs = all.filter(f => isActive(f) && f.대분류 === '기타' && fxAmt(f, m));
@@ -3993,7 +4010,7 @@ function vFixed() {
       <div class="toolbar">
         <div class="seg" id="fxAll"><button data-v="0" class="${S.fixAll ? '' : 'on'}">사용중</button><button data-v="1" class="${S.fixAll ? 'on' : ''}">해지 포함</button></div>
         <span class="grow xs muted">${all.some(f => fxProjected(f, m)) ? '* 아직 입력 전 · 직전 달 금액으로 예상' : ''}</span>
-        <button class="btn ghost sm" id="fxCopy" title="${m}월 금액을 다음 달로 복사해요. 다음 달에 이미 적은 금액은 그대로 둬요">${nextYM(y, m)[1]}월로 복사</button>
+        <button class="btn ghost sm" id="fxCopy" title="${m}월 항목을 골라서 다음 달에 넣어요">골라서 ${nextYM(y, m)[1]}월로 복사</button>
         <button class="btn sm" onclick="openFixedForm()">＋ 항목 추가</button>
       </div>
       ${pull.blank.length ? `<div class="fx-pull"><span>${m}월 금액이 비어 있는 항목이 <b>${pull.blank.length}개</b> 있어요</span><button type="button" class="btn sm" id="fxPull">${pm}월 금액 복사해 오기</button></div>` : ''}
@@ -4001,7 +4018,7 @@ function vFixed() {
         const arr = items.filter(f => f.대분류 === g); if (!arr.length) return '';
         return `<div class="day-h" style="position:static"><span><i class="dot" style="background:${pal(gi)};margin-right:6px"></i>${esc(g)}</span><span class="grow"></span><span class="tnum">${w(sum(arr, f => fxAmt(f, m)))}</span></div>` +
           arr.map(f => `<div class="li click ${isActive(f) ? '' : 'dim'}" style="${isActive(f) ? '' : 'opacity:.5'}" onclick="openFixedForm('${f.ID}')">
-            <div class="main"><b>${esc(f.항목)} ${isActive(f) ? '' : `<span class="tag">${esc(f.상태)}</span>`}${f.지출평가 === '절약 가능' ? ' <span class="tag">절약가능</span>' : ''}</b>
+            <div class="main"><b>${esc(f.항목)} ${isActive(f) ? '' : `<span class="tag">${esc(f.상태)}</span>`}${f.지출평가 === '절약 가능' ? ' <span class="tag">절약가능</span>' : ''}${isActive(f) && fxEnd(f) ? ` <span class="tag">${fxEndTag(f, y, m)}</span>` : ''}</b>
               <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}${(h => h ? ` · 카드 결제 확인 ${+h.날짜.slice(5, 7)}/${+h.날짜.slice(8, 10)}` : '')(fixedCardHit(f, y, S.m))}</small></div>
             ${spark(f)}<span class="amt" style="min-width:76px;text-align:right">${fxCell(f, m)}</span>
             <button type="button" class="row-del" title="이 항목 삭제" aria-label="${esc(f.항목)} 삭제" onclick="event.stopPropagation();deleteFixedItem('${f.ID}')">✕</button></div>`).join('');
@@ -4052,25 +4069,44 @@ vFixed.after = () => {
   mkChart('cFix', { type: 'bar', data: { labels: MONTHS.map(x => x.replace('월', '')), datasets: groups.map((g, i) => stackDs(g, MONTHS.map((_, k) => sum(all.filter(f => f.대분류 === g), f => fxAmt(f, k + 1))), pal(i), i === groups.length - 1)) },
     options: { interaction: { mode: 'index', intersect: false }, scales: { x: xCat({ stacked: true }), y: yMoney({ stacked: true }) } } });
   $$('#fxAll button').forEach(b => (b.onclick = () => { S.fixAll = b.dataset.v === '1'; render(); }));
-  const copyFrom = async (y, m, blankOnly) => {
-    const P = fxCopyPlan(y, m), { ny, nm, kept, noAmt } = P, todo = blankOnly ? P.blank : P.todo, isNew = todo.filter(o => !o.ID && kept).map(o => o.항목), names = todo.map(o => o.항목), to = (ny !== y ? ny + '년 ' : '') + nm + '월';
-    if (!todo.length) return toast(kept ? `${to}은 이미 다 채워져 있어요` : `${m}월에 복사할 금액이 없어요`);
-    if (!(await ask(`${m}월 금액 ${todo.length}개를 ${to}로 복사할까요?\n(${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${names.length - 5}개` : ''})${isNew.length ? `\n⚠ ${isNew.join(', ')}은(는) 지금 ${ny}년 목록에 없어요. 일부러 지운 항목이면 취소하세요.` : ''}\n${to}에만 들어가고, 복사한 뒤 달라진 것만 고치면 돼요.${kept ? `\n이미 적어 둔 ${kept}개는 그대로 둬요.` : ''}${noAmt ? `\n${m}월 금액이 없는 ${noAmt}개는 빼고 복사해요.` : ''}`, '복사'))) return;
-    for (const o of todo) {
-      const saved = await call('saveFixed', o), k = D().고정지출.findIndex(x => x.ID === saved.ID);
-      if (k >= 0) D().고정지출[k] = saved; else D().고정지출.push(saved);
-    }
-    toast(`${to}로 ${todo.length}개 복사했어요 · 달라진 것만 눌러서 고치세요`); S.y = ny; S.m = nm; render();
-  };
-  $('#fxCopy').onclick = () => copyFrom(y, S.m);
-  if ($('#fxPull')) $('#fxPull').onclick = () => copyFrom(...prevYM(y, S.m), true);
+  $('#fxCopy').onclick = () => openFixedCopy(y, S.m);
+  if ($('#fxPull')) $('#fxPull').onclick = () => openFixedCopy(...prevYM(y, S.m));
 };
+function putFixed(saved) { const k = D().고정지출.findIndex(x => x.ID === saved.ID); if (k >= 0) D().고정지출[k] = saved; else D().고정지출.push(saved); }
+/** 고정지출을 골라서 다음 달로 복사. 다음 달이 빈 항목만 미리 체크, 이미 적힌 항목은 직접 체크할 때만 바뀜 */
+function openFixedCopy(y, m) {
+  const { ny, nm, rows: all, noAmt } = fxCopyPlan(y, m), to = (ny !== y ? ny + '년 ' : '') + nm + '월', nk = nm + '월';
+  const rows = all.filter(r => !r.has).concat(all.filter(r => r.has)), fresh = rows.filter(r => !r.has).length;
+  if (!rows.length) return toast(`${m}월에 복사할 금액이 없어요`);
+  openModal(`${m}월 고정지출 → ${to}`, `
+    <p class="small sub" style="margin:0 0 6px">${fresh ? `${to}에 아직 없는 ${fresh}개를 체크해 뒀어요. 금액은 바로 고쳐도 돼요.` : `${to}은 이미 다 채워져 있어요. 체크하면 아래 금액으로 바뀌어요.`}</p>
+    ${rows.map((r, i) => `<div class="li inc-copy"><label class="main"><input type="checkbox" data-ck="${i}" ${r.has || r.gone ? '' : 'checked'}><span><b>${esc(r.o.항목)}</b><small>${r.has ? `이미 있음 · ${w(r.cur)}` : r.gone ? `${ny}년 목록에 없는 항목` : esc(r.o.대분류)}</small></span></label>
+      <input class="inp money" data-am="${i}" inputmode="numeric" aria-label="${esc(r.o.항목)} 금액" value="${r.amt}"></div>`).join('')}
+    ${noAmt ? `<p class="xs muted" style="margin:8px 0 0">${m}월 금액이 없는 ${noAmt}개는 목록에 없어요</p>` : ''}
+    <div class="form-foot"><button class="btn ghost" data-close>취소</button><button class="btn" id="fxGo"></button></div>`);
+  const picked = () => rows.map((r, i) => ({ r, ok: $(`[data-ck="${i}"]`).checked, v: $(`[data-am="${i}"]`).value })).filter(x => x.ok);
+  const label = () => { $('#fxGo').textContent = `${picked().length}개 넣기`; };
+  $$('#modalBody [data-ck]').forEach(c => (c.onchange = label)); label();
+  $('#fxGo').onclick = async () => {
+    const todo = picked(), btn = $('#fxGo');
+    if (!todo.length) return toast('넣을 항목을 체크하세요');
+    if (todo.some(x => x.v === '')) return toast('금액을 적어 주세요. 안 내는 달은 0');
+    btn.disabled = true;
+    let n = 0;
+    try {
+      for (const { r, v } of todo) { putFixed(await call('saveFixed', Object.assign({}, r.o, { [nk]: num(v) }))); n++; }
+      closeModal(); S.y = ny; S.m = nm; render(); toast(`${to}에 ${n}개 넣었어요`);
+    } catch (e) { if (n) { closeModal(); render(); toast(`${n}개만 넣었어요. 나머지는 다시 눌러 주세요`); } }
+    finally { if (btn.isConnected) btn.disabled = false; }
+  };
+}
 function openFixedForm(id) {
   const y = S.y;
   const f = id ? Object.assign({}, D().고정지출.find(x => x.ID === id)) :
     { ID: '', 연도: y, 대분류: refVals('고정대분류')[0] || '', 항목: '', 결제수단: refVals('결제수단')[0] || '', 결제일: '', 지출평가: '필수', 상태: '사용중', 비고: '' };
   // 금액은 보고 있는 달만 고침. 다른 달은 그 달 화면에서 (2026-12-28 단순화)
-  const mk = S.m + '월', v0 = f[mk] == null ? '' : f[mk], name0 = f.항목, link0 = fixedCardLinks()[name0] || '';
+  const mk = S.m + '월', v0 = f[mk] == null ? '' : f[mk], name0 = f.항목, key0 = fxKey(f), link0 = fixedCardLinks()[name0] || '', end0 = id ? fxEnd(f) : '';
+  const [ny, nm] = nextYM(y, S.m), nk = nm + '월', nextOf = () => (ny === y ? f : D().고정지출.find(x => +x.연도 === ny && x.항목 === name0 && x.대분류 === f.대분류)), nx = id && nextOf(), nv = nx ? nx[nk] : '', nHas = nv !== '' && nv != null;
   openModal(id ? '고정지출 수정' : '고정지출 추가', `
     <div class="g" style="gap:10px">
       <div class="field c6 keep"><label>항목명</label><input class="inp" id="xName" value="${esc(f.항목)}" placeholder="예) 넷플릭스"></div>
@@ -4081,7 +4117,10 @@ function openFixedForm(id) {
       <div class="field c6 keep"><label>상태</label><div class="seg" id="xState">${['사용중', '해지', '종료'].map(v => `<button data-v="${v}" class="${v === f.상태 ? 'on' : ''}">${v}</button>`).join('')}</div></div>
     </div>
     <div class="field keep"><label>${y}년 ${S.m}월 금액</label><input class="inp money" id="xCur" value="${v0}" placeholder="${id && fxProjected(f, S.m) ? '예상 ' + w(fxAmt(f, S.m)) : '예) 17,000'}">
-      <div class="xs muted" style="margin-top:5px">${S.m}월만 바뀌고 다른 달은 그대로예요 · 안 낸 달은 0</div></div>
+      <div class="xs muted" style="margin-top:5px">${S.m}월만 바뀌고 다른 달은 그대로예요 · 안 낸 달은 0</div>
+      <label class="fx-next"><input type="checkbox" id="xNext"><span>${nm}월에도 같은 금액 넣기${nHas ? ` <span class="muted">(지금 ${w(nv)} → 바뀜)</span>` : ''}</span></label></div>
+    <div class="field keep"><label>마지막 달 <span class="muted" style="font-weight:400">— 계속 나가면 비워 두세요</span></label><input type="month" class="inp" id="xEnd" value="${end0}" placeholder="예) 2027-06">
+      <div class="xs muted" style="margin-top:5px">이 달까지만 나가고, 다음 달부터는 복사에서 빠져요</div></div>
     <div class="field" id="xCardBox"><label>카드 알림에 찍히는 이름</label><input class="inp" id="xCard" list="xCardNames" value="${esc(link0)}" placeholder="예) 쿠팡(와우멤버십)" autocomplete="off">
       <datalist id="xCardNames">${uniq(D().거래내역.concat(D().고정중복 || []).filter(t => /^hana_/.test(t.ID)).map(t => t.내용)).filter(Boolean).map(v => `<option value="${esc(v)}">`).join('')}</datalist>
       <div class="xs muted" style="margin-top:5px">적어 두면 이름과 금액이 똑같은 하나카드 알림은 거래내역에 따로 넣지 않아요</div></div>
@@ -4096,17 +4135,36 @@ function openFixedForm(id) {
       지출평가: ($('#xEval .on') || {}).dataset ? $('#xEval .on').dataset.v : f.지출평가, 상태: $('#xState .on') ? $('#xState .on').dataset.v : f.상태, 비고: $('#xNote').value });
     if (!f.항목) return toast('항목명을 입력하세요');
     f[mk] = $('#xCur').value === '' ? '' : num($('#xCur').value);
-    const card = $('#xCard').value.trim();
+    const card = $('#xCard').value.trim(), end = $('#xEnd').value.trim(), also = $('#xNext').checked;
+    if (end && !/^\d{4}-(0[1-9]|1[0-2])$/.test(end)) return toast('마지막 달은 2027-06처럼 적어 주세요');
+    if (also && f[mk] === '') return toast(`${nm}월에도 넣으려면 금액을 적어 주세요`);
+    if (also && end && ny * 12 + nm > ymNo(end)) return toast(`마지막 달이 ${+end.slice(5, 7)}월이라 ${nm}월에는 넣을 수 없어요`);
+    if (also && ny === y) f[nk] = f[mk];
+    // 마지막 달 뒤에 이미 적어 둔 금액이 있으면 비울지 물어봄 (같은 해)
+    const late = end && end !== end0 ? MONTHS.map((_, i) => i + 1).filter(k => y * 12 + k > ymNo(end) && num(f[k + '월'])) : [];
+    if (late.length && (await ask(`마지막 달 뒤인 ${late.map(k => k + '월').join(', ')}에 금액이 적혀 있어요.\n비울까요? '취소'를 누르면 금액은 그대로 두고 저장해요.`, '비우기'))) late.forEach(k => (f[k + '월'] = ''));
     const saved = await call('saveFixed', f);
+    if (also && ny !== y) {
+      const t = nx || D().고정지출.find(x => +x.연도 === ny && x.항목 === f.항목 && x[nk] === '') || Object.assign({}, f, { ID: '', 연도: ny }, ...MONTHS.map((_, i) => ({ [i + 1 + '월']: '' })));
+      putFixed(await call('saveFixed', Object.assign({}, t, { [nk]: f[mk] })));
+    }
+    const ends = fixedEnds(), key = fxKey(f), patch = {};
+    if ((ends[key] || '') !== end || (key !== key0 && ends[key0])) {
+      if (id && key !== key0 && !D().고정지출.some(x => x.ID !== f.ID && fxKey(x) === key0)) delete ends[key0];
+      if (end) ends[key] = end; else delete ends[key];
+      patch.고정마지막달 = JSON.stringify(ends);
+    }
     if (card !== link0 || (link0 && f.항목 !== name0)) {
       const next = fixedCardLinks();
       if (f.항목 !== name0 && !D().고정지출.some(x => x.항목 === name0 && x.ID !== f.ID)) delete next[name0];
       if (card) next[f.항목] = card; else delete next[f.항목];
-      const map = await call('saveSettings', { 고정카드연결: JSON.stringify(next) });
+      patch.고정카드연결 = JSON.stringify(next);
+    }
+    putFixed(saved);
+    if (Object.keys(patch).length) {
+      const map = await call('saveSettings', patch);
       D().설정 = Object.keys(map).map(k => ({ 키: k, 값: map[k] }));
     }
-    const k = D().고정지출.findIndex(x => x.ID === saved.ID);
-    if (k >= 0) D().고정지출[k] = saved; else D().고정지출.push(saved);
     closeModal(); toast('저장했어요'); render();
   };
   if (id) $('#xDel').onclick = () => deleteFixedItem(id, true);
@@ -4118,6 +4176,10 @@ async function deleteFixedItem(id, fromModal) {
   const msg = used ? `‘${f.항목}’을 삭제할까요?\n${f.연도}년 ${used}개월 기록도 함께 사라져서 지난 달 합계가 바뀌어요.\n그만 내는 거라면 상태를 ‘해지’로 바꾸는 걸 추천해요.` : `‘${f.항목}’을 삭제할까요?\n금액 기록이 없는 항목이라 다른 숫자는 바뀌지 않아요.`;
   if (!(await ask(msg, '삭제', true))) return;
   await call('deleteFixed', id); D().고정지출 = D().고정지출.filter(x => x.ID !== id);
+  const ends = fixedEnds();   // 같은 이름을 나중에 새로 만들 때 옛 마지막 달이 따라오지 않게
+  if (ends[fxKey(f)] && !D().고정지출.some(x => fxKey(x) === fxKey(f))) {
+    delete ends[fxKey(f)]; const map = await call('saveSettings', { 고정마지막달: JSON.stringify(ends) }); D().설정 = Object.keys(map).map(k => ({ 키: k, 값: map[k] }));
+  }
   if (fromModal) closeModal(); toast(`‘${f.항목}’을 삭제했어요`); render();
 }
 
