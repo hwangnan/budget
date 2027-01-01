@@ -3332,12 +3332,15 @@ function homeState(c) {
   else if (left < 0) st = status('bad', '예산 초과');
   else if (!isPast && ratio > pace + 0.08) st = status('warn', '페이스 빠름');
   else st = status('good', isPast ? '예산 내 마감' : '여유 있음');
-  return { isCur, isPast, remain, left, pace, ratio, st, proj: c.elapsed && !isPast ? Math.round(c.variable / c.elapsed * c.days) : 0 };
+  // 오늘 몫 = (예산 − 오늘 말고 쓴 돈) ÷ 오늘 포함 남은 날. 오늘 쓴 돈은 오늘 몫에서 바로 뺌
+  const spentToday = isCur ? sum(c.ex.filter(t => String(t.날짜).slice(0, 10) === S.today), t => t.금액) : 0;
+  const share = remain && c.budget ? Math.max(0, left + spentToday) / remain : null;
+  return { isCur, isPast, remain, left, pace, ratio, st, spentToday, share, proj: c.elapsed > 7 && !isPast ? Math.round(c.variable / c.elapsed * c.days) : 0 };
 }
 
 function vHome() {
   const { y, m } = S, c = calc(y, m), p = calc(...prevYM(y, m)), h = homeState(c);
-  const safe = h.remain && c.budget ? Math.max(0, h.left) / h.remain : null;
+  const more = h.share == null ? null : Math.round(h.share) - h.spentToday;   // 오늘 더 쓸 수 있는 돈 (음수 = 오늘 몫을 넘김)
 
   // 돈의 흐름
   const out = c.fixed + c.variable + c.saving, rest = c.income - out;
@@ -3378,8 +3381,8 @@ function vHome() {
       </div>
       <div class="safe">
         ${h.isPast ? `<div class="eyebrow">하루 평균 지출</div><div class="big">${yen(pastAvg)}</div><div class="small sub">${c.budget ? (h.left < 0 ? '예산보다 더 썼어요' : '예산보다 아꼈어요') : '지난 달 기록'}</div>`
-        : `<div class="eyebrow" data-tip="(이번 달 변동 예산 − 지금까지 쓴 돈) ÷ 오늘 포함 남은 날 수&#10;이 금액 이하로 쓰면 예산 안에서 한 달을 마쳐요.">오늘 쓸 수 있는 돈<i class="tip-i">i</i></div><div class="big">${safe == null ? '<span class="muted">-</span>' : yen(safe)}</div>
-            <div class="small sub">${c.budget ? (h.left < 0 ? `이미 <b style="color:var(--bad-ink)">${won(-h.left)}</b> 초과했어요` : `남은 ${h.remain}일 기준`) : '예산을 정하면 계산해 드려요'}</div>
+        : `<div class="eyebrow" data-tip="${h.isCur ? '오늘 하루 몫 − 오늘 이미 쓴 돈&#10;하루 몫 = (예산 − 어제까지 쓴 돈) ÷ 오늘 포함 남은 날 수&#10;내일은 남은 예산으로 하루 몫을 다시 정해요.' : '이 달 예산 ÷ 이 달 날 수'}">${h.isCur ? '오늘 더 쓸 수 있는 돈' : '하루에 쓸 수 있는 돈'}<i class="tip-i">i</i></div><div class="big">${more == null ? '<span class="muted">-</span>' : yen(Math.max(0, more))}</div>
+            <div class="small sub">${c.budget ? (h.left < 0 ? `이미 <b style="color:var(--bad-ink)">${won(-h.left)}</b> 초과했어요` : !h.isCur ? `${h.remain}일 기준` : more < 0 ? `오늘 몫보다 <b style="color:var(--bad-ink)">${won(-more)}</b> 더 썼어요` : `오늘 몫 ${won(h.share)}${h.spentToday ? ` 중 ${won(h.spentToday)} 씀` : ''}`) : '예산을 정하면 계산해 드려요'}</div>
             ${h.proj ? `<div class="xs muted" style="margin-top:2px">이대로면 월말 ${won(h.proj)}</div>` : ''}`}
       </div>
     </div>
