@@ -2864,8 +2864,8 @@ const ymNo = v => +v.slice(0, 4) * 12 + +v.slice(5, 7);
 const fxOver = (f, y, m) => { const e = fxEnd(f); return !!e && y * 12 + m > ymNo(e); };
 function fxEndTag(f, y, m) {
   const e = fxEnd(f); if (!e) return '';
-  const debt = isDebt(f) && isActive(f) && debtLeft(f, y, m), left = debt && debt.n ? debt.n : ymNo(e) - (y * 12 + m), when = (+e.slice(0, 4) !== y ? e.slice(0, 4) + '년 ' : '') + +e.slice(5, 7) + '월';
-  return left < 0 ? `${when}에 끝남` : left ? `${when}까지 · ${left}개월 남음` : '이 달이 마지막';
+  const left = ymNo(e) - (y * 12 + m) + 1, when = (+e.slice(0, 4) !== y ? e.slice(0, 4) + '년 ' : '') + +e.slice(5, 7) + '월';
+  return left < 1 ? `${when}에 끝남` : left > 1 ? `${when}까지 · ${left}개월 남음` : '이 달이 마지막';   // 이 달 포함
 }
 /** 마지막 달이 있는 항목: 이 달 다음부터 마지막 달까지 금액을 채운 줄들을 돌려줌 (해가 바뀌면 그 해 줄을 새로 만듦, 저장은 부르는 쪽).
     빈 달은 채우고, 고치기 전 금액(old)과 같은 달은 새 금액으로 바꿈. 0이나 따로 적은 금액은 그대로 두고, 따로 적은 금액은 그 뒤로 이어짐.
@@ -2889,17 +2889,16 @@ function fixedFill(f, m, old, end, key0, rows) {
   return [...out.values()];
 }
 /** 분류가 '부채'인 고정지출의 남은 금액 = 마지막 달까지 앞으로 낼 돈의 합. 적어 둔 달은 그 금액, 아직 안 적은 달은 바로 전 금액으로 계산.
-    이번 달은 결제일이 지나기 전까지 포함, 다른 달을 볼 때는 그 달을 낸 뒤 기준. 마지막 달이 없으면 null */
+    어느 달이든 '그 달 낼 돈 포함' 한 가지 기준 → 다음 달로 넘기면 딱 한 달 치만 줄어듦. 마지막 달이 없으면 null */
 const isDebt = f => f.대분류 === '부채';
 const fxColor = (g, i) => (g === '부채' ? css('--bad') : pal(i));   // 부채는 어디서나 빨강
 function debtLeft(f, y, m) {
   const e = fxEnd(f); if (!e) return null;
-  const [ty, tm, td] = todayYM(), due = y === ty && m === tm && td <= (payDay(f.결제일, y, m) || daysIn(y, m));
   const cell = (r, k) => { const v = r ? r[k + '월'] : ''; return v === '' || v == null ? null : num(v); }, rec = k => cell(f, k);
   const rowIn = yy => (yy === +f.연도 ? f : D().고정지출.find(x => +x.연도 === yy && fxKey(x) === fxKey(f)));
   const ks = MONTHS.map((_, i) => i + 1), before = ks.filter(k => k <= m && rec(k)).pop(), after = ks.find(k => rec(k));
   let base = rec(before || after) || 0, amt = 0, n = 0;
-  for (let t = y * 12 + m + (due ? 0 : 1); t <= ymNo(e); t++) {
+  for (let t = y * 12 + m; t <= ymNo(e); t++) {
     const yy = Math.floor((t - 1) / 12), v = cell(rowIn(yy), t - yy * 12);
     if (v) base = v;
     amt += v == null ? base : v; n++;
@@ -2908,8 +2907,8 @@ function debtLeft(f, y, m) {
 }
 function debtTile(list, y, m) {
   const known = list.map(f => debtLeft(f, y, m)).filter(Boolean), none = list.length - known.length, last = known.map(d => d.end).sort().pop(), months = Math.max(0, ...known.map(d => d.n)), tot = sum(known, d => d.amt);
-  const sub = [known.length && (months ? `${months}개월 남음 · ${last.slice(0, 4)}년 ${+last.slice(5, 7)}월 끝` : '다 갚았어요'), none && `마지막 달 미정 ${none}개${known.length ? '는 빠짐' : ''}`].filter(Boolean).join('<br>');
-  return `<div class="debt${known.length && !tot ? ' clear' : ''}"><div class="eyebrow" data-tip="분류가 '부채'인 항목을 마지막 달까지 앞으로 낼 금액으로 더했어요.&#10;이번 달 몫은 결제일이 지나면 빠져요.&#10;이자가 들어 있으면 이자까지 포함된 금액이에요.">남은 부채<i class="tip-i">i</i></div><div class="mid">${known.length ? yen(tot) : '-'}</div><div class="xs">${sub}</div></div>`;
+  const sub = [known.length && (months ? `${months}개월 남음 · ${last.slice(0, 4)}년 ${+last.slice(5, 7)}월 끝<br>${m}월 낼 돈 포함` : '다 갚았어요'), none && `마지막 달 미정 ${none}개${known.length ? '는 빠짐' : ''}`].filter(Boolean).join('<br>');
+  return `<div class="debt${known.length && !tot ? ' clear' : ''}"><div class="eyebrow" data-tip="분류가 '부채'인 항목을 마지막 달까지 앞으로 낼 금액으로 더했어요.&#10;그 달에 낼 돈까지 포함한 금액이라, 다음 달로 넘기면 한 달 치가 줄어요.&#10;이자가 들어 있으면 이자까지 포함된 금액이에요.">남은 부채<i class="tip-i">i</i></div><div class="mid">${known.length ? yen(tot) : '-'}</div><div class="xs">${sub}</div></div>`;
 }
 function fxPrev(f, m) { for (let k = m - 1; k >= 1; k--) { const p = f[k + '월']; if (p !== '' && p != null) return num(p); } return null; }
 function fxProjected(f, m) {
