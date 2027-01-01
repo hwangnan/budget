@@ -356,6 +356,12 @@ td.heat { position: relative; }
 .strip > .debt .mid { font-weight: 800; }
 .strip > .debt.clear { background: color-mix(in srgb, var(--good) 10%, var(--surface)); }
 .strip > .debt.clear .eyebrow, .strip > .debt.clear .mid, .strip > .debt.clear .mid .unit, .strip > .debt.clear .xs { color: var(--good-ink); }
+.debt-rows { margin: 8px -12px; padding: 2px 12px 4px; border-radius: 13px; background: color-mix(in srgb, var(--bad) 10%, var(--surface)); }
+.debt-rows .day-h, .debt-rows .day-h .tnum, .debt-rows .amt { color: var(--bad-ink); }
+.debt-rows .day-h { font-weight: 800; background: none; }
+.debt-rows .li.click:hover { background: color-mix(in srgb, var(--bad) 7%, transparent); }
+.debt-rows .tag { background: color-mix(in srgb, var(--bad) 16%, var(--surface)); color: var(--bad-ink); }
+.debt-rows .spark i.cur { background: var(--bad); }
 .li small .debt-left { display: inline; font-size: inherit; font-weight: 700; }
 
 /* fixed timeline */
@@ -2850,7 +2856,7 @@ const ymNo = v => +v.slice(0, 4) * 12 + +v.slice(5, 7);
 const fxOver = (f, y, m) => { const e = fxEnd(f); return !!e && y * 12 + m > ymNo(e); };
 function fxEndTag(f, y, m) {
   const e = fxEnd(f); if (!e) return '';
-  const left = ymNo(e) - (y * 12 + m), when = (+e.slice(0, 4) !== y ? e.slice(0, 4) + '년 ' : '') + +e.slice(5, 7) + '월';
+  const debt = isDebt(f) && isActive(f) && debtLeft(f, y, m), left = debt && debt.n ? debt.n : ymNo(e) - (y * 12 + m), when = (+e.slice(0, 4) !== y ? e.slice(0, 4) + '년 ' : '') + +e.slice(5, 7) + '월';
   return left < 0 ? `${when}에 끝남` : left ? `${when}까지 · ${left}개월 남음` : '이 달이 마지막';
 }
 /** 마지막 달이 있는 항목: 이 달 다음부터 마지막 달까지 금액을 채운 줄들을 돌려줌 (해가 바뀌면 그 해 줄을 새로 만듦, 저장은 부르는 쪽).
@@ -2877,6 +2883,7 @@ function fixedFill(f, m, old, end, key0, rows) {
 /** 분류가 '부채'인 고정지출의 남은 금액 = 마지막 달까지 앞으로 낼 돈의 합. 적어 둔 달은 그 금액, 아직 안 적은 달은 바로 전 금액으로 계산.
     이번 달은 결제일이 지나기 전까지 포함, 다른 달을 볼 때는 그 달을 낸 뒤 기준. 마지막 달이 없으면 null */
 const isDebt = f => f.대분류 === '부채';
+const fxColor = (g, i) => (g === '부채' ? css('--bad') : pal(i));   // 부채는 어디서나 빨강
 function debtLeft(f, y, m) {
   const e = fxEnd(f); if (!e) return null;
   const [ty, tm, td] = todayYM(), due = y === ty && m === tm && td <= (payDay(f.결제일, y, m) || daysIn(y, m));
@@ -4041,7 +4048,7 @@ function vFixed() {
   const savable = all.filter(f => isActive(f) && f.지출평가 === '절약 가능' && fxAmt(f, m));
   const next = isCur ? upcomingList(y, m).find(x => x.kind.startsWith('고정') && x.d) : null;
   const groups = uniq(refVals('고정대분류').concat(items.map(f => f.대분류)));
-  const groupTot = groups.map((g, i) => ({ g, v: sum(all.filter(f => f.대분류 === g), f => fxAmt(f, m)), c: pal(i) })).filter(x => x.v);
+  const groupTot = groups.map((g, i) => ({ g, v: sum(all.filter(f => f.대분류 === g), f => fxAmt(f, m)), c: fxColor(g, i) })).filter(x => x.v);
   const yearTotal = f => sum(MONTHS.map((_, i) => fxAmt(f, i + 1)));
   const spark = f => { const vals = MONTHS.map((_, i) => fxAmt(f, i + 1)), mx = Math.max(1, ...vals);
     return `<span class="spark hide-m" title="1~12월">${vals.map((v, i) => `<i class="${i + 1 === m ? 'cur' : ''}" style="height:${Math.max(4, v / mx * 100)}%;${v ? '' : 'opacity:.25'}"></i>`).join('')}</span>`; };
@@ -4070,12 +4077,12 @@ function vFixed() {
       ${pull.blank.length ? `<div class="fx-pull"><span>${m}월 금액이 비어 있는 항목이 <b>${pull.blank.length}개</b> 있어요</span><button type="button" class="btn sm" id="fxPull">${pm}월 금액 복사해 오기</button></div>` : ''}
       ${groups.map((g, gi) => {
         const arr = items.filter(f => f.대분류 === g); if (!arr.length) return '';
-        return `<div class="day-h" style="position:static"><span><i class="dot" style="background:${pal(gi)};margin-right:6px"></i>${esc(g)}</span><span class="grow"></span><span class="tnum">${w(sum(arr, f => fxAmt(f, m)))}</span></div>` +
+        return `${g === '부채' ? '<div class="debt-rows">' : ''}<div class="day-h" style="position:static"><span><i class="dot" style="background:${fxColor(g, gi)};margin-right:6px"></i>${esc(g)}</span><span class="grow"></span><span class="tnum">${w(sum(arr, f => fxAmt(f, m)))}</span></div>` +
           arr.map(f => `<div class="li click ${isActive(f) ? '' : 'dim'}" style="${isActive(f) ? '' : 'opacity:.5'}" onclick="openFixedForm('${f.ID}')">
             <div class="main"><b>${esc(f.항목)} ${isActive(f) ? '' : `<span class="tag">${esc(f.상태)}</span>`}${f.지출평가 === '절약 가능' ? ' <span class="tag">절약가능</span>' : ''}${isActive(f) && fxEnd(f) ? ` <span class="tag">${fxEndTag(f, y, m)}</span>` : ''}</b>
               <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}${(d => d && d.amt ? ` · <b class="debt-left">남은 금액 ${won(d.amt)}</b>` : '')(isDebt(f) && isActive(f) ? debtLeft(f, y, m) : null)}${(h => h ? ` · 카드 결제 확인 ${+h.날짜.slice(5, 7)}/${+h.날짜.slice(8, 10)}` : '')(fixedCardHit(f, y, S.m))}</small></div>
             ${spark(f)}<span class="amt" style="min-width:76px;text-align:right">${fxCell(f, m)}</span>
-            <button type="button" class="row-del" title="이 항목 삭제" aria-label="${esc(f.항목)} 삭제" onclick="event.stopPropagation();deleteFixedItem('${f.ID}')">✕</button></div>`).join('');
+            <button type="button" class="row-del" title="이 항목 삭제" aria-label="${esc(f.항목)} 삭제" onclick="event.stopPropagation();deleteFixedItem('${f.ID}')">✕</button></div>`).join('') + (g === '부채' ? '</div>' : '');
       }).join('') || '<div class="empty">고정지출이 없어요</div>'}
     </div>
     <div class="c4" style="display:grid;gap:16px;align-content:start">
@@ -4120,7 +4127,7 @@ function timelineHtml(y, m) {
 vFixed.after = () => {
   const { y } = S, all = fixedOf(y);
   const groups = uniq(refVals('고정대분류').concat(all.map(f => f.대분류)));
-  mkChart('cFix', { type: 'bar', data: { labels: MONTHS.map(x => x.replace('월', '')), datasets: groups.map((g, i) => stackDs(g, MONTHS.map((_, k) => sum(all.filter(f => f.대분류 === g), f => fxAmt(f, k + 1))), pal(i), i === groups.length - 1)) },
+  mkChart('cFix', { type: 'bar', data: { labels: MONTHS.map(x => x.replace('월', '')), datasets: groups.map((g, i) => stackDs(g, MONTHS.map((_, k) => sum(all.filter(f => f.대분류 === g), f => fxAmt(f, k + 1))), fxColor(g, i), i === groups.length - 1)) },
     options: { interaction: { mode: 'index', intersect: false }, scales: { x: xCat({ stacked: true }), y: yMoney({ stacked: true }) } } });
   $$('#fxAll button').forEach(b => (b.onclick = () => { S.fixAll = b.dataset.v === '1'; render(); }));
   $('#fxCopy').onclick = () => openFixedCopy(y, S.m);
