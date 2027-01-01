@@ -49,6 +49,7 @@ input, textarea, select, [contenteditable] { -webkit-user-select: text; user-sel
   body .strip { grid-template-columns: repeat(4, minmax(0,1fr)); }
   body .strip > div:nth-child(n) { border-bottom: 0; border-right: 1px solid var(--line); }
   body .strip > div:nth-child(n):last-child { border-right: 0; }
+  body .strip > .debt:nth-child(n) { border-radius: 0; }
   body .tabbar { padding-left: max(6px, calc(50% - 320px)); padding-right: max(6px, calc(50% - 320px)); }
 }
 /* 남은 예산 설명이 … 로 잘리지 않고 두 줄로 */
@@ -350,7 +351,7 @@ td.heat { position: relative; }
 .strip > div { padding: 14px 16px; border-right: 1px solid var(--line); }
 .strip > div:last-child { border-right: 0; }
 .strip .mid { font-size: 19px; }
-.strip > .debt { background: color-mix(in srgb, var(--bad) 10%, var(--surface)); border-radius: 13px; }
+.strip > .debt { background: color-mix(in srgb, var(--bad) 10%, var(--surface)); }
 .strip > .debt .eyebrow, .strip > .debt .mid, .strip > .debt .mid .unit, .strip > .debt .xs, .debt-left { color: var(--bad-ink); }
 .strip > .debt .mid { font-weight: 800; }
 .strip > .debt.clear { background: color-mix(in srgb, var(--good) 10%, var(--surface)); }
@@ -417,6 +418,7 @@ details > summary::-webkit-details-marker { display: none; }
   .hero .safe { border-left: 0; border-top: 1px solid var(--line); padding: 14px 0 0; }
   .strip { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .strip > div:nth-child(2) { border-right: 0; }
+  .strip > .debt:nth-child(2) { border-top-right-radius: 13px; }
   .strip > div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
   .tiles { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .tile .amt { font-size: 17px; }
@@ -4071,7 +4073,7 @@ function vFixed() {
         return `<div class="day-h" style="position:static"><span><i class="dot" style="background:${pal(gi)};margin-right:6px"></i>${esc(g)}</span><span class="grow"></span><span class="tnum">${w(sum(arr, f => fxAmt(f, m)))}</span></div>` +
           arr.map(f => `<div class="li click ${isActive(f) ? '' : 'dim'}" style="${isActive(f) ? '' : 'opacity:.5'}" onclick="openFixedForm('${f.ID}')">
             <div class="main"><b>${esc(f.항목)} ${isActive(f) ? '' : `<span class="tag">${esc(f.상태)}</span>`}${f.지출평가 === '절약 가능' ? ' <span class="tag">절약가능</span>' : ''}${isActive(f) && fxEnd(f) ? ` <span class="tag">${fxEndTag(f, y, m)}</span>` : ''}</b>
-              <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}${(d => d && d.amt ? ` · <b class="debt-left">남은 ${won(d.amt)}</b>` : '')(isDebt(f) && isActive(f) ? debtLeft(f, y, m) : null)}${(h => h ? ` · 카드 결제 확인 ${+h.날짜.slice(5, 7)}/${+h.날짜.slice(8, 10)}` : '')(fixedCardHit(f, y, S.m))}</small></div>
+              <small>${esc(f.결제수단 || '-')} · ${esc(f.결제일 || '결제일 미정')} · ${y}년 합계 ${man(yearTotal(f))}${(d => d && d.amt ? ` · <b class="debt-left">남은 금액 ${won(d.amt)}</b>` : '')(isDebt(f) && isActive(f) ? debtLeft(f, y, m) : null)}${(h => h ? ` · 카드 결제 확인 ${+h.날짜.slice(5, 7)}/${+h.날짜.slice(8, 10)}` : '')(fixedCardHit(f, y, S.m))}</small></div>
             ${spark(f)}<span class="amt" style="min-width:76px;text-align:right">${fxCell(f, m)}</span>
             <button type="button" class="row-del" title="이 항목 삭제" aria-label="${esc(f.항목)} 삭제" onclick="event.stopPropagation();deleteFixedItem('${f.ID}')">✕</button></div>`).join('');
       }).join('') || '<div class="empty">고정지출이 없어요</div>'}
