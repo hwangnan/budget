@@ -2759,7 +2759,15 @@ function api(fn, ...args) {
     } else rej(new Error('서버에 연결할 수 없습니다'));
   });
 }
+/* 고유번호는 항상 글자로. 우연히 숫자로만 된 번호(989444423294)를 시트가 숫자로 바꿔 놓아 클릭한 항목을 못 찾던 문제 (2027-01-01) */
+function textIds(data) {
+  Object.values(data || {}).forEach(rows => Array.isArray(rows) && rows.forEach(r => r && ['ID', '할부ID'].forEach(k => { if (typeof r[k] === 'number') r[k] = String(r[k]); })));
+  return data;
+}
+/** 새 번호는 글자로 시작하게 여기서 붙임 (숫자로 오해받지 않게) */
+const newId = () => 'n' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
 async function call(fn, ...args) {
+  if (/^save(Fixed|Tx)$/.test(fn) && args[0] && !args[0].ID) args[0] = Object.assign({}, args[0], { ID: newId() });
   // 앱을 막 연 직후(이전 화면 표시 중)면 최신 내역 확인이 끝날 때까지 잠깐 기다렸다 저장
   if (S.snapshotOnly && S.loading && S.loadWait) {
     const wait = busy('최신 내역 확인 중…');
@@ -4168,6 +4176,7 @@ function nextState(cur, next) {
   return num(cur) === num(next) ? 'same' : 'diff';
 }
 function openFixedForm(id) {
+  if (id && !D().고정지출.some(x => x.ID === id)) return toast('항목을 찾지 못했어요. 새로고침해 주세요');
   const y = S.y;
   const f = id ? Object.assign({}, D().고정지출.find(x => x.ID === id)) :
     { ID: '', 연도: y, 대분류: refVals('고정대분류')[0] || '', 항목: '', 결제수단: refVals('결제수단')[0] || '', 결제일: '', 지출평가: '필수', 상태: '사용중', 비고: '' };
@@ -4710,7 +4719,7 @@ function applySnapshotState() {
 function showSnapshot() {
   const snapshot=readSnapshot();
   if (!snapshot) { applySnapshotState(); return; }
-  S.data=snapshot.data; S.snapshotOnly=true;
+  S.data=textIds(snapshot.data); S.snapshotOnly=true;
   S.today=isoOf(new Date()); S.y=+S.today.slice(0,4); S.m=+S.today.slice(5,7);
   render();
   setSync('이전 화면 · 최신 내역 확인 중');
@@ -4723,7 +4732,7 @@ async function load() {
     const fresh=await api('getData', false);
     if (!fresh.stocks && S.data && S.data.stocks) fresh.stocks=S.data.stocks;
     if (S.snapshotOnly) S.quietUntil=Date.now()+3000;   // 이전 화면을 최신으로 바꾸는 중: 등장 효과 생략
-    S.data=fresh; S.snapshotOnly=false;
+    S.data=textIds(fresh); S.snapshotOnly=false;
     S.today=S.data.today;
     if (!S.y) { S.y=+S.today.slice(0,4); S.m=+S.today.slice(5,7); }
     S.refDraft=null;
